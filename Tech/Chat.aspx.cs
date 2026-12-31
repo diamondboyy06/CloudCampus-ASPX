@@ -59,7 +59,7 @@ namespace CloudCampus
             else if (f == "open") where = " WHERE ct.Status IN ('Open','InProgress')";
 
             var threads = DataAccess.Query(
-                "SELECT ct.ThreadId, ct.Subject, ct.Status, ct.UpdatedAt, " +
+                "SELECT TOP (100) ct.ThreadId, ct.Subject, ct.Status, ct.UpdatedAt, " +
                 "c.FullName AS CustomerName, ISNULL(t.FullName, N'Chưa phân công') AS TechName " +
                 "FROM ChatThreads ct " +
                 "JOIN Users c ON c.UserId=ct.CustomerUserId " +
@@ -114,9 +114,11 @@ namespace CloudCampus
                 : "Nhập phản hồi cho khách hàng...";
 
             rptMessages.DataSource = DataAccess.Query(
-                "SELECT m.MessageId, m.SenderUserId, m.SenderRole, m.Body, m.CreatedAt, u.FullName AS SenderName " +
+                "SELECT MessageId, SenderUserId, SenderRole, Body, CreatedAt, SenderName FROM (" +
+                "SELECT TOP (200) m.MessageId, m.SenderUserId, m.SenderRole, m.Body, m.CreatedAt, u.FullName AS SenderName " +
                 "FROM ChatMessages m JOIN Users u ON u.UserId=m.SenderUserId " +
-                "WHERE m.ThreadId=@tid ORDER BY m.MessageId ASC",
+                "WHERE m.ThreadId=@tid ORDER BY m.MessageId DESC" +
+                ") recent ORDER BY MessageId ASC",
                 DataAccess.Param("@tid", tid));
             rptMessages.DataBind();
         }

@@ -48,7 +48,7 @@ namespace CloudCampus
         private void Bind()
         {
             var threads = DataAccess.Query(
-                "SELECT ct.ThreadId, ct.Subject, ct.Status, ct.UpdatedAt, " +
+                "SELECT TOP (100) ct.ThreadId, ct.Subject, ct.Status, ct.UpdatedAt, " +
                 "ISNULL(t.FullName, N'Chưa phân công') AS TechName " +
                 "FROM ChatThreads ct " +
                 "LEFT JOIN Users t ON t.UserId=ct.AssignedTechUserId " +
@@ -101,9 +101,11 @@ namespace CloudCampus
             btnSend.Enabled = st != "Closed";
 
             rptMessages.DataSource = DataAccess.Query(
-                "SELECT m.MessageId, m.SenderUserId, m.SenderRole, m.Body, m.CreatedAt, u.FullName AS SenderName " +
+                "SELECT * FROM (" +
+                "SELECT TOP (200) m.MessageId, m.SenderUserId, m.SenderRole, m.Body, m.CreatedAt, u.FullName AS SenderName " +
                 "FROM ChatMessages m JOIN Users u ON u.UserId=m.SenderUserId " +
-                "WHERE m.ThreadId=@tid ORDER BY m.MessageId ASC",
+                "WHERE m.ThreadId=@tid ORDER BY m.MessageId DESC" +
+                ") sub ORDER BY sub.MessageId ASC",
                 DataAccess.Param("@tid", tid));
             rptMessages.DataBind();
         }
@@ -202,24 +204,23 @@ namespace CloudCampus
                 return;
             }
 
-            var check = DataAccess.Scalar(
-                "SELECT Status FROM ChatThreads WHERE ThreadId=@tid AND CustomerUserId=@uid",
-                DataAccess.Param("@tid", tid),
-                DataAccess.Param("@uid", CurrentUid));
-            if (check == null || Convert.ToString(check) == "Closed")
-            {
-                ShowMsg("Cuộc trò chuyện này đã đóng.", false);
-                Bind();
-                return;
-            }
-
-            DataAccess.Execute(
-                "INSERT INTO ChatMessages(ThreadId, SenderUserId, SenderRole, Body) VALUES(@th, @uid, 'Customer', @body)",
+            var inserted = DataAccess.Execute(
+                "INSERT INTO ChatMessages(ThreadId, SenderUserId, SenderRole, Body) " +
+                "SELECT ct.ThreadId, @uid, 'Customer', @body " +
+                "FROM ChatThreads ct " +
+                "WHERE ct.ThreadId=@th AND ct.CustomerUserId=@uid AND ct.Status<>'Closed'",
                 DataAccess.Param("@th", tid),
                 DataAccess.Param("@uid", CurrentUid),
                 DataAccess.Param("@body", body));
-            DataAccess.Execute("UPDATE ChatThreads SET UpdatedAt=GETDATE() WHERE ThreadId=@tid",
-                DataAccess.Param("@tid", tid));
+            if (inserted != 1)
+            {
+                ShowMsg("Cuộc trò chuyện này đã đóng hoặc không tồn tại.", false);
+                Bind();
+                return;
+            }
+            DataAccess.Execute("UPDATE ChatThreads SET UpdatedAt=GETDATE() WHERE ThreadId=@tid AND CustomerUserId=@uid",
+                DataAccess.Param("@tid", tid),
+                DataAccess.Param("@uid", CurrentUid));
             txtReply.Text = "";
             Bind();
         }

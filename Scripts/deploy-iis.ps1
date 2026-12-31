@@ -31,21 +31,40 @@ param(
 $ErrorActionPreference = "Stop"
 $RepoRoot = Resolve-Path (Join-Path $PSScriptRoot "..")
 
-function Invoke-SqlCmdChecked {
-    param([string[]]$Arguments, [string]$What)
-    $output = & sqlcmd @Arguments 2>&1 | Out-String
-    if ($LASTEXITCODE -ne 0) {
-        Write-Host $output
-        throw "$What thất bại (sqlcmd exit $LASTEXITCODE)."
-    }
-    return $output
+if ($SiteName -notmatch '^[A-Za-z0-9._-]+$') {
+    throw "SiteName không hợp lệ (chỉ cho phép A-Z, a-z, 0-9, ., _, -): $SiteName"
+}
+if ($SqlDatabase -notmatch '^[A-Za-z0-9._-]+$') {
+    throw "SqlDatabase không hợp lệ (chỉ cho phép A-Z, a-z, 0-9, ., _, -): $SqlDatabase"
 }
 
-# Tham số xác thực cho sqlcmd: SQL auth nếu có -SqlUser, ngược lại Windows auth.
+function Invoke-SqlCmdChecked {
+    param([string[]]$Arguments, [string]$What, [string]$SqlAuthPassword = "")
+    $prevSqlPwd = $env:SQLCMDPASSWORD
+    try {
+        if ($SqlAuthPassword) {
+            $env:SQLCMDPASSWORD = $SqlAuthPassword
+        }
+        $output = & sqlcmd @Arguments 2>&1 | Out-String
+        if ($LASTEXITCODE -ne 0) {
+            Write-Host $output
+            throw "$What thất bại (sqlcmd exit $LASTEXITCODE)."
+        }
+        return $output
+    } finally {
+        if ($null -eq $prevSqlPwd) {
+            Remove-Item Env:\SQLCMDPASSWORD -ErrorAction SilentlyContinue
+        } else {
+            $env:SQLCMDPASSWORD = $prevSqlPwd
+        }
+    }
+}
+
+# Tham số xác thực cho sqlcmd: SQL auth nếu có -SqlUser (truyền mật khẩu qua $env:SQLCMDPASSWORD), ngược lại Windows auth.
 $sqlAuthArgs = @("-E")
 if ($SqlUser) {
     if (-not $SqlPassword) { throw "Đã truyền -SqlUser nhưng thiếu -SqlPassword." }
-    $sqlAuthArgs = @("-U", $SqlUser, "-P", $SqlPassword)
+    $sqlAuthArgs = @("-U", $SqlUser)
 }
 
 Write-Host "=== [1/5] Biên dịch kiểm chứng ASP.NET Web Forms ===" -ForegroundColor Cyan
@@ -55,7 +74,7 @@ if ($LASTEXITCODE -ne 0) { throw "Biên dịch thất bại (exit $LASTEXITCODE)
 
 Write-Host "=== [2/5] Khởi tạo / Nâng cấp Database (Idempotent) ===" -ForegroundColor Cyan
 $sqlFile = Join-Path $RepoRoot "Database\CloudCampus.sql"
-$sqlOutput = Invoke-SqlCmdChecked -What "Chạy CloudCampus.sql" -Arguments (@("-S", $SqlServer) + $sqlAuthArgs + @("-f", "65001", "-i", $sqlFile, "-b", "-W"))
+$sqlOutput = Invoke-SqlCmdChecked -What "Chạy CloudCampus.sql" -SqlAuthPassword $SqlPassword -Arguments (@("-S", $SqlServer) + $sqlAuthArgs + @("-f", "65001", "-i", $sqlFile, "-b", "-W"))
 $okCount = [regex]::Matches($sqlOutput, "(?m)^\s*\w+\s+OK\s*$").Count
 if ($sqlOutput -match "THIẾU" -or $okCount -ne 18) {
     Write-Host $sqlOutput
@@ -66,24 +85,37 @@ Write-Host "Database OK: 18/18 bảng."
 Write-Host "=== [3/5] Đồng bộ mã nguồn tới $TargetPath ===" -ForegroundColor Cyan
 New-Item -ItemType Directory -Path $TargetPath -Force | Out-Null
 # Giữ lại Uploads (tránh mất file người dùng khi re-deploy) và loại bỏ *.ps1 (nhưng giữ Scripts\cloudcampus-ui.js)
-robocopy $RepoRoot $TargetPath /MIR /XD .git .github .vs docs Database Uploads /XF *.log .env .env.example Dockerfile docker-compose.yml README.md *.ps1 | Out-Null
+robocopy $RepoRoot $TargetPath /MIR /XD .git .github .vs .playwright-mcp docs Database Uploads /XF *.log .env .env.example .gitignore .dockerignore Dockerfile docker-compose.yml *.md *.ps1 | Out-Null
 if ($LASTEXITCODE -ge 8) { throw "Robocopy thất bại (exit $LASTEXITCODE)." }
-New-Item -ItemType Directory -Path (Join-Path $TargetPath "Uploads") -Force | Out-Null
+$uploadsDir = Join-Path $TargetPath "Uploads"
+New-Item -ItemType Directory -Path $uploadsDir -Force | Out-Null
 $srcUploadsCfg = Join-Path $RepoRoot "Uploads\Web.config"
+$dstUploadsCfg = Join-Path $uploadsDir "Web.config"
 if (Test-Path $srcUploadsCfg) {
-    Copy-Item -Path $srcUploadsCfg -Destination (Join-Path $TargetPath "Uploads\Web.config") -Force
+    Copy-Item -Path $srcUploadsCfg -Destination $dstUploadsCfg -Force
 }
-icacls (Join-Path $TargetPath "Uploads") /grant "IIS_IUSRS:(OI)(CI)M" /T | Out-Null
+icacls $uploadsDir /grant "IIS_IUSRS:(OI)(CI)M" | Out-Null
+if ($LASTEXITCODE -ne 0) { throw "Cấp quyền thư mục Uploads thất bại (icacls exit $LASTEXITCODE)." }
+if (Test-Path $dstUploadsCfg) {
+    icacls $dstUploadsCfg /inheritance:r /grant:r "Administrators:(F)" "SYSTEM:(F)" "IIS_IUSRS:(R)" | Out-Null
+    if ($LASTEXITCODE -ne 0) { throw "Khóa quyền Uploads\Web.config thất bại (icacls exit $LASTEXITCODE)." }
+}
 
 # Cập nhật Web.config ĐÍCH (không sửa Web.config trong repo/dev):
 # connection string theo -SqlServer và tắt debug cho production.
 $targetWebConfig = Join-Path $TargetPath "Web.config"
 [xml]$webConfig = Get-Content $targetWebConfig -Raw -Encoding UTF8
+$csb = New-Object System.Data.SqlClient.SqlConnectionStringBuilder
+$csb["Data Source"] = $SqlServer
+$csb["Initial Catalog"] = $SqlDatabase
+$csb["TrustServerCertificate"] = $true
 if ($SqlUser) {
-    $connectionString = "Data Source=$SqlServer;Initial Catalog=$SqlDatabase;User ID=$SqlUser;Password=$SqlPassword;TrustServerCertificate=True"
+    $csb["User ID"] = $SqlUser
+    $csb["Password"] = $SqlPassword
 } else {
-    $connectionString = "Data Source=$SqlServer;Initial Catalog=$SqlDatabase;Integrated Security=True;TrustServerCertificate=True"
+    $csb["Integrated Security"] = $true
 }
+$connectionString = $csb.ConnectionString
 $addNode = $webConfig.configuration.connectionStrings.add | Where-Object { $_.name -eq "CloudCampusDb" }
 if (-not $addNode) { throw "Web.config đích thiếu connectionStrings/CloudCampusDb." }
 $addNode.connectionString = $connectionString
@@ -111,16 +143,19 @@ if (!(Test-Path "IIS:\Sites\$SiteName")) {
 # script cần quyền sysadmin/securityadmin trên SQL Server để tạo login.
 if (-not $SqlUser) {
     $appPoolIdentity = "IIS APPPOOL\$SiteName"
+    $sqlIdentityLit = $appPoolIdentity.Replace("'", "''")
+    $sqlIdentityId = $appPoolIdentity.Replace("]", "]]")
+    $sqlDatabaseId = $SqlDatabase.Replace("]", "]]")
     $grantSql = @"
-IF NOT EXISTS (SELECT 1 FROM sys.server_principals WHERE name = N'$appPoolIdentity')
-    CREATE LOGIN [$appPoolIdentity] FROM WINDOWS;
-USE [$SqlDatabase];
-IF NOT EXISTS (SELECT 1 FROM sys.database_principals WHERE name = N'$appPoolIdentity')
-    CREATE USER [$appPoolIdentity] FOR LOGIN [$appPoolIdentity];
-ALTER ROLE db_datareader ADD MEMBER [$appPoolIdentity];
-ALTER ROLE db_datawriter ADD MEMBER [$appPoolIdentity];
+IF NOT EXISTS (SELECT 1 FROM sys.server_principals WHERE name = N'$sqlIdentityLit')
+    CREATE LOGIN [$sqlIdentityId] FROM WINDOWS;
+USE [$sqlDatabaseId];
+IF NOT EXISTS (SELECT 1 FROM sys.database_principals WHERE name = N'$sqlIdentityLit')
+    CREATE USER [$sqlIdentityId] FOR LOGIN [$sqlIdentityId];
+ALTER ROLE db_datareader ADD MEMBER [$sqlIdentityId];
+ALTER ROLE db_datawriter ADD MEMBER [$sqlIdentityId];
 "@
-    $grantFile = Join-Path $env:TEMP "cloudcampus-grant-apppool.sql"
+    $grantFile = Join-Path $env:TEMP ("cloudcampus-grant-apppool-{0}.sql" -f ([guid]::NewGuid().ToString("N")))
     Set-Content -Path $grantFile -Value $grantSql -Encoding UTF8
     try {
         Invoke-SqlCmdChecked -What "Cấp quyền SQL cho $appPoolIdentity" -Arguments (@("-S", $SqlServer) + $sqlAuthArgs + @("-f", "65001", "-b", "-i", $grantFile)) | Out-Null

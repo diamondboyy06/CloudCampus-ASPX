@@ -31,6 +31,7 @@
             <asp:Button ID="btnLogin" runat="server" Text="Đăng nhập" CssClass="btn btn-block" OnClick="btnLogin_Click" />
         </div>
 
+        <% if (!string.Equals(Environment.GetEnvironmentVariable("CLOUDCAMPUS_ENV"), "Production", StringComparison.OrdinalIgnoreCase)) { %>
         <div class="vc-auth-divider"><span>hoặc chọn nhanh Demo</span></div>
 
         <div class="vc-demo-row">
@@ -38,6 +39,7 @@
             <button type="button" class="vc-demo-chip" onclick="ccFillDemo('admin@cloudcampus.local','Admin@123')">Quản trị</button>
             <button type="button" class="vc-demo-chip" onclick="ccFillDemo('tech@cloudcampus.local','Tech@123')">Kỹ thuật</button>
         </div>
+        <% } %>
 
         <p class="vc-auth-foot">
             <a href="ForgotPassword.aspx">Quên mật khẩu?</a>

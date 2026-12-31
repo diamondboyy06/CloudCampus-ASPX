@@ -22,7 +22,9 @@ namespace CloudCampus
 
         private void Bind()
         {
-            gv.DataSource = DataAccess.Query("SELECT * FROM SupportTickets ORDER BY TicketId DESC");
+            gv.DataSource = DataAccess.Query(
+                "SELECT TOP (200) TicketId, Title, Content, Status, AssignedTo, CreatedAt, UpdatedAt " +
+                "FROM SupportTickets ORDER BY TicketId DESC");
             gv.DataBind();
         }
         protected void gv_RowCommand(object sender, GridViewCommandEventArgs e)

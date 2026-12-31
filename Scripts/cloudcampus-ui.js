@@ -375,7 +375,7 @@
   // Bảo vệ chống CSV injection khi xuất file mở bằng Excel
   function csvCell(val) {
     var s = String(val == null ? "" : val).replace(/\r?\n/g, " ");
-    if (/^\s*[=+\-@\t\r|＝＋－＠]/.test(s)) s = "'" + s;
+    if (/^[\s\uFEFF\u200B-\u200D]*[=+\-@\t\r|＝＋－＠｜]/.test(s)) s = "'" + s;
     return '"' + s.replace(/"/g, '""') + '"';
   }
 

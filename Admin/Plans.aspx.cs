@@ -140,6 +140,49 @@ namespace CloudCampus
                     {
                         foreach (var u in updates)
                         {
+                            string curName = null;
+                            string curCycle = null;
+                            bool found = false;
+                            using (var selCmd = new System.Data.SqlClient.SqlCommand(
+                                "SELECT Name, BillingCycle FROM Plans WITH (UPDLOCK, HOLDLOCK) WHERE PlanId=@id", conn, tx))
+                            {
+                                selCmd.Parameters.AddWithValue("@id", u.Item1);
+                                using (var rd = selCmd.ExecuteReader())
+                                {
+                                    if (rd.Read())
+                                    {
+                                        found = true;
+                                        curName = Convert.ToString(rd["Name"]);
+                                        curCycle = PlanPricing.NormalizeCycle(rd["BillingCycle"]);
+                                    }
+                                }
+                            }
+                            if (!found)
+                            {
+                                tx.Rollback();
+                                ShowMsg("Gói #" + u.Item1 + " không còn tồn tại; chưa lưu thay đổi nào.", false);
+                                Bind();
+                                return;
+                            }
+                            if (!string.Equals(curCycle, u.Item2, StringComparison.OrdinalIgnoreCase))
+                            {
+                                int hasActiveVm;
+                                using (var vmCmd = new System.Data.SqlClient.SqlCommand(
+                                    "SELECT CASE WHEN EXISTS (SELECT 1 FROM VirtualMachines WITH (UPDLOCK, HOLDLOCK) WHERE PlanId=@id AND Status<>'Cancelled') THEN 1 ELSE 0 END",
+                                    conn, tx))
+                                {
+                                    vmCmd.Parameters.AddWithValue("@id", u.Item1);
+                                    hasActiveVm = Convert.ToInt32(vmCmd.ExecuteScalar());
+                                }
+                                if (hasActiveVm == 1)
+                                {
+                                    tx.Rollback();
+                                    ShowMsg("Gói " + EntityCode.PlanCode(u.Item1) + " (" + curName + ") đang có máy ảo hoạt động, không thể thay đổi chu kỳ thanh toán. Vui lòng tạo gói mới.", false);
+                                    Bind();
+                                    return;
+                                }
+                            }
+
                             using (var cmd = new System.Data.SqlClient.SqlCommand(
                                 "UPDATE Plans SET BillingCycle=@Cycle, PricePerMonth=@Price, SalePercent=@Sale, PlanStatus=@Status, IsActive=@Active WHERE PlanId=@id", conn, tx))
                             {

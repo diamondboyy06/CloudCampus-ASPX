@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Data;
 using System.Data.SqlClient;
+using System.Security.Cryptography;
 using System.Web;
 using System.Web.UI;
 using System.Web.UI.WebControls;
@@ -67,9 +68,15 @@ namespace CloudCampus
 
             // Chỉ gói GPU đang bán; giá/giờ phải dương mới thuê được.
             var plans = DataAccess.Query(
-                "SELECT PlanId, Name, CpuCores, RamGb, SsdGb, GpuCount, PricePerHour, Description " +
-                "FROM Plans WHERE Category='GPU' AND IsActive=1 AND PricePerHour>0 " +
+                "SELECT PlanId, Name, CpuCores, RamGb, SsdGb, GpuCount, PricePerHour, SalePercent, Description " +
+                "FROM Plans WHERE Category='GPU' AND IsActive=1 AND PlanStatus='Active' AND PricePerHour>0 " +
                 "ORDER BY PricePerHour, PlanId");
+            foreach (DataRow p in plans.Rows)
+            {
+                decimal rawHourly = Convert.ToDecimal(p["PricePerHour"]);
+                int salePct = PlanPricing.ClampSale(p["SalePercent"]);
+                p["PricePerHour"] = PlanPricing.EffectivePrice(rawHourly, salePct);
+            }
             gvPlans.DataSource = plans;
             gvPlans.DataBind();
 
@@ -113,6 +120,54 @@ namespace CloudCampus
             gvHistory.DataBind();
         }
 
+        private static int CryptoRandomInt(int minInclusive, int maxExclusive)
+        {
+            if (minInclusive >= maxExclusive) throw new ArgumentOutOfRangeException("minInclusive");
+            long range = (long)maxExclusive - minInclusive;
+            var bytes = new byte[4];
+            using (var rng = new RNGCryptoServiceProvider())
+            {
+                long maxUnbiased = (uint.MaxValue + 1L) - ((uint.MaxValue + 1L) % range);
+                while (true)
+                {
+                    rng.GetBytes(bytes);
+                    uint val = BitConverter.ToUInt32(bytes, 0);
+                    if (val < maxUnbiased)
+                        return minInclusive + (int)(val % range);
+                }
+            }
+        }
+
+        private static string AllocateUniqueIp(SqlConnection conn, SqlTransaction tx, int nodeId)
+        {
+            var used = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            using (var cmd = new SqlCommand(
+                "SELECT IpAddress FROM VirtualMachines WITH (UPDLOCK, HOLDLOCK) " +
+                "WHERE NodeId=@node AND Status<>'Cancelled' AND IpAddress IS NOT NULL",
+                conn, tx))
+            {
+                cmd.Parameters.AddWithValue("@node", nodeId);
+                using (var reader = cmd.ExecuteReader())
+                {
+                    while (reader.Read())
+                        used.Add(Convert.ToString(reader["IpAddress"]));
+                }
+            }
+
+            string prefix = "10.20." + (nodeId % 250 + 1) + ".";
+            for (int attempt = 0; attempt < 20; attempt++)
+            {
+                string candidate = prefix + CryptoRandomInt(2, 250);
+                if (!used.Contains(candidate)) return candidate;
+            }
+            for (int last = 2; last < 250; last++)
+            {
+                string candidate = prefix + last;
+                if (!used.Contains(candidate)) return candidate;
+            }
+            return null;
+        }
+
         private static int Exec(SqlConnection conn, SqlTransaction tx, string sql,
             params SqlParameter[] parameters)
         {
@@ -151,225 +206,252 @@ namespace CloudCampus
             var price = 0m;
             var expireAt = DateTime.MinValue;
 
-            using (var conn = DataAccess.CreateConnection())
+            const int maxAttempts = 2;
+            for (int attempt = 1; attempt <= maxAttempts; attempt++)
             {
-                conn.Open();
-                using (var tx = conn.BeginTransaction())
+                error = null;
+                vmId = 0;
+                price = 0m;
+                expireAt = DateTime.MinValue;
+
+                using (var conn = DataAccess.CreateConnection())
                 {
-                    try
+                    conn.Open();
+                    using (var tx = conn.BeginTransaction())
                     {
-                        if (WalletService.HasProcessedRequest(conn, tx, uid,
-                                RequestToken.Get(ViewState)))
+                        try
                         {
-                            tx.Rollback();
-                            RequestToken.Rotate(ViewState);
-                            ShowMsg("Yêu cầu thuê Docker GPU này đã được xử lý trước đó, ví không bị trừ lại.",
-                                false, null);
-                            Bind();
-                            return;
-                        }
-                        var nowDb = Convert.ToDateTime(
-                            new SqlCommand("SELECT GETDATE()", conn, tx).ExecuteScalar());
-                        // (1) Khóa dòng gói và đọc lại giá/cấu hình trong transaction:
-                        // gói bị tắt bán hoặc đổi giá giữa lúc xem và lúc thuê đều
-                        // được chốt theo dữ liệu tại thời điểm thuê.
-                        string planName = null;
-                        int cpu = 0, ram = 0, ssd = 0, gpu = 0;
-                        using (var cmd = new SqlCommand(
-                            "SELECT Name, CpuCores, RamGb, SsdGb, GpuCount, PricePerHour " +
-                            "FROM Plans WITH (UPDLOCK) " +
-                            "WHERE PlanId=@plan AND Category='GPU' AND IsActive=1 AND PricePerHour>0",
-                            conn, tx))
-                        {
-                            cmd.Parameters.AddWithValue("@plan", planId);
-                            using (var reader = cmd.ExecuteReader())
+                            if (WalletService.HasProcessedRequest(conn, tx, uid,
+                                    RequestToken.Get(ViewState)))
                             {
-                                if (reader.Read())
+                                tx.Rollback();
+                                RequestToken.Rotate(ViewState);
+                                ShowMsg("Yêu cầu thuê Docker GPU này đã được xử lý trước đó, ví không bị trừ lại.",
+                                    false, null);
+                                Bind();
+                                return;
+                            }
+                            var nowDb = Convert.ToDateTime(
+                                new SqlCommand("SELECT GETDATE()", conn, tx).ExecuteScalar());
+                            // (1) Khóa dòng gói và đọc lại giá/cấu hình trong transaction:
+                            // gói bị tắt bán hoặc đổi giá giữa lúc xem và lúc thuê đều
+                            // được chốt theo dữ liệu tại thời điểm thuê.
+                            string planName = null;
+                            int cpu = 0, ram = 0, ssd = 0, gpu = 0;
+                            decimal effectiveHourly = 0m;
+                            using (var cmd = new SqlCommand(
+                                "SELECT Name, CpuCores, RamGb, SsdGb, GpuCount, PricePerHour, SalePercent " +
+                                "FROM Plans WITH (UPDLOCK) " +
+                                "WHERE PlanId=@plan AND Category='GPU' AND IsActive=1 AND PlanStatus='Active' AND PricePerHour>0",
+                                conn, tx))
+                            {
+                                cmd.Parameters.AddWithValue("@plan", planId);
+                                using (var reader = cmd.ExecuteReader())
                                 {
-                                    planName = Convert.ToString(reader["Name"]);
-                                    cpu = Convert.ToInt32(reader["CpuCores"]);
-                                    ram = Convert.ToInt32(reader["RamGb"]);
-                                    ssd = Convert.ToInt32(reader["SsdGb"]);
-                                    gpu = Convert.ToInt32(reader["GpuCount"]);
-                                    price = Convert.ToDecimal(reader["PricePerHour"]) * hours;
+                                    if (reader.Read())
+                                    {
+                                        planName = Convert.ToString(reader["Name"]);
+                                        cpu = Convert.ToInt32(reader["CpuCores"]);
+                                        ram = Convert.ToInt32(reader["RamGb"]);
+                                        ssd = Convert.ToInt32(reader["SsdGb"]);
+                                        gpu = Convert.ToInt32(reader["GpuCount"]);
+                                        decimal rawHourly = Convert.ToDecimal(reader["PricePerHour"]);
+                                        int salePct = PlanPricing.ClampSale(reader["SalePercent"]);
+                                        effectiveHourly = PlanPricing.EffectivePrice(rawHourly, salePct);
+                                        price = effectiveHourly * hours;
+                                    }
                                 }
                             }
-                        }
-                        if (planName == null)
-                            error = "Gói GPU không tồn tại, đã ngừng bán hoặc chưa có giá/giờ.";
+                            if (planName == null)
+                                error = "Gói GPU không tồn tại, đã ngừng bán hoặc chưa có giá/giờ.";
+                            else if (effectiveHourly <= 0m)
+                                error = "Gói GPU chưa có giá/giờ hợp lệ.";
 
-                        // (2) Khóa dòng ví, kiểm tra số dư trước khi trừ bất cứ thứ gì.
-                        if (error == null)
-                        {
-                            object balanceValue;
+                            // (2) Khóa dòng ví, kiểm tra số dư trước khi trừ bất cứ thứ gì.
+                            if (error == null)
+                            {
+                                object balanceValue;
+                                using (var cmd = new SqlCommand(
+                                    "SELECT Balance FROM Wallets WITH (UPDLOCK) WHERE UserId=@uid",
+                                    conn, tx))
+                                {
+                                    cmd.Parameters.AddWithValue("@uid", uid);
+                                    balanceValue = cmd.ExecuteScalar();
+                                }
+                                if (balanceValue == null || balanceValue == DBNull.Value)
+                                {
+                                    error = "Không tìm thấy ví của bạn. Cần " + Money(price) +
+                                            " để thuê " + hours + " giờ; hãy nạp tiền rồi thử lại.";
+                                }
+                                else
+                                {
+                                    var balance = Convert.ToDecimal(balanceValue);
+                                    if (balance < price)
+                                        error = "Số dư ví không đủ: cần " + Money(price) +
+                                                " cho " + hours + " giờ, số dư hiện tại " +
+                                                Money(balance) + ". Chưa trừ đồng nào; " +
+                                                "hãy nạp thêm hoặc chọn ít giờ hơn.";
+                                }
+                            }
+
+                            // (3) Khóa node đầu tiên còn đủ CPU/RAM/SSD/GPU cho gói.
+                            int? nodeId = null;
+                            if (error == null)
+                            {
+                                using (var cmd = new SqlCommand(
+                                    "SELECT TOP 1 NodeId FROM Nodes WITH (UPDLOCK) " +
+                                    "WHERE IsActive=1 AND CpuTotal-CpuUsed>=@cpu " +
+                                    "AND RamTotalGb-RamUsedGb>=@ram " +
+                                    "AND SsdTotalGb-SsdUsedGb>=@ssd " +
+                                    "AND GpuTotal-GpuUsed>=@gpu ORDER BY NodeId",
+                                    conn, tx))
+                                {
+                                    cmd.Parameters.AddWithValue("@cpu", cpu);
+                                    cmd.Parameters.AddWithValue("@ram", ram);
+                                    cmd.Parameters.AddWithValue("@ssd", ssd);
+                                    cmd.Parameters.AddWithValue("@gpu", gpu);
+                                    var v = cmd.ExecuteScalar();
+                                    if (v != null && v != DBNull.Value) nodeId = Convert.ToInt32(v);
+                                }
+                                if (!nodeId.HasValue)
+                                    error = "Hết GPU trống cho gói này. Chưa trừ đồng nào; " +
+                                            "hãy chọn gói nhỏ hơn hoặc thử lại sau.";
+                            }
+
+                            string ip = null;
+                            if (error == null)
+                            {
+                                ip = AllocateUniqueIp(conn, tx, nodeId.Value);
+                                if (ip == null)
+                                    error = "Node đã hết địa chỉ IP khả dụng. Chưa trừ đồng nào; hãy thử lại sau.";
+                            }
+
+                            if (error != null)
+                            {
+                                tx.Rollback();
+                                ShowMsg(error, false, null);
+                                Bind();
+                                return;
+                            }
+
+                            // (4) Trừ ví + ghi giao dịch + giữ tài nguyên node + cấp máy
+                            // + log sử dụng + audit, tất cả trong cùng transaction.
+                            var charged = Exec(conn, tx,
+                                "UPDATE Wallets SET Balance=Balance-@price " +
+                                "WHERE UserId=@uid AND Balance>=@price",
+                                DataAccess.Param("@price", price),
+                                DataAccess.Param("@uid", uid));
+                            if (charged != 1)
+                                throw new InvalidOperationException("Không trừ được ví.");
+
+                            Exec(conn, tx,
+                                "INSERT INTO Transactions(UserId, Type, Amount, Note, IdempotencyKey) " +
+                                "VALUES(@uid, 'DockerGpu', -@price, @note, @key)",
+                                DataAccess.Param("@uid", uid),
+                                DataAccess.Param("@price", price),
+                                DataAccess.Param("@note", Truncate(
+                                    "Thuê Docker GPU mô phỏng: " + imageLabel +
+                                    ", gói " + planName + ", " + hours + " giờ", 300)),
+                                DataAccess.Param("@key",
+                                    (object)WalletService.NormalizeKey(
+                                        RequestToken.Get(ViewState)) ?? DBNull.Value));
+
+                            Exec(conn, tx,
+                                "UPDATE Nodes SET CpuUsed=CpuUsed+@cpu, RamUsedGb=RamUsedGb+@ram, " +
+                                "SsdUsedGb=SsdUsedGb+@ssd, GpuUsed=GpuUsed+@gpu WHERE NodeId=@node",
+                                DataAccess.Param("@cpu", cpu),
+                                DataAccess.Param("@ram", ram),
+                                DataAccess.Param("@ssd", ssd),
+                                DataAccess.Param("@gpu", gpu),
+                                DataAccess.Param("@node", nodeId.Value));
+
                             using (var cmd = new SqlCommand(
-                                "SELECT Balance FROM Wallets WITH (UPDLOCK) WHERE UserId=@uid",
+                                "INSERT INTO VirtualMachines(UserId, PlanId, NodeId, OsName, " +
+                                "IpAddress, Status, StartAt, ExpireAt) " +
+                                "OUTPUT INSERTED.VmId, INSERTED.ExpireAt " +
+                                "VALUES(@uid, @plan, @node, @os, @ip, 'Running', @start, @expire)",
                                 conn, tx))
                             {
                                 cmd.Parameters.AddWithValue("@uid", uid);
-                                balanceValue = cmd.ExecuteScalar();
+                                cmd.Parameters.AddWithValue("@plan", planId);
+                                cmd.Parameters.AddWithValue("@node", nodeId.Value);
+                                // OsName NVARCHAR(50): "Docker: " + nhãn image, cắt tối đa 50.
+                                cmd.Parameters.AddWithValue("@os",
+                                    Truncate("Docker: " + imageLabel, 50));
+                                cmd.Parameters.AddWithValue("@ip", ip);
+                                cmd.Parameters.AddWithValue("@start", nowDb);
+                                cmd.Parameters.AddWithValue("@expire", nowDb.AddHours(hours));
+                                using (var reader = cmd.ExecuteReader())
+                                {
+                                    reader.Read();
+                                    vmId = Convert.ToInt32(reader["VmId"]);
+                                    expireAt = Convert.ToDateTime(reader["ExpireAt"]);
+                                }
                             }
-                            if (balanceValue == null || balanceValue == DBNull.Value)
+
+                            // Hóa đơn cùng transaction: doanh thu và hoàn tiền
+                            // khi hủy máy đối chiếu theo số đã trả thật.
+                            Exec(conn, tx,
+                                "INSERT INTO Invoices(UserId, VmId, Amount, DiscountPercent, Status, PeriodStart, PeriodEnd) " +
+                                "VALUES(@uid, @vm, @price, 0, 'Paid', @pstart, @pend)",
+                                DataAccess.Param("@uid", uid),
+                                DataAccess.Param("@vm", vmId),
+                                DataAccess.Param("@price", price),
+                                DataAccess.Param("@pstart", nowDb),
+                                DataAccess.Param("@pend", nowDb.AddHours(hours)));
+
+                            Exec(conn, tx,
+                                "INSERT INTO UsageLogs(VmId, CpuPercent, RamPercent, BandwidthMb) " +
+                                "VALUES(@vm, 5, 10, 0)",
+                                DataAccess.Param("@vm", vmId));
+
+                            Exec(conn, tx,
+                                "INSERT INTO AuditLogs(UserId, Action, Detail, IpAddress) " +
+                                "VALUES(@uid, 'RentDockerGpu', @detail, @ip)",
+                                DataAccess.Param("@uid", uid),
+                                DataAccess.Param("@detail", Truncate(
+                                    "VmId=" + vmId + " Image=" + imageKey +
+                                    " (" + imageLabel + ") PlanId=" + planId +
+                                    " Hours=" + hours + " Price=" + price, 500)),
+                                DataAccess.Param("@ip",
+                                    (object)Request.UserHostAddress ?? DBNull.Value));
+
+                            tx.Commit();
+                            RequestToken.Rotate(ViewState);
+                            break;
+                        }
+                        catch (SqlException ex)
+                        {
+                            try { tx.Rollback(); } catch { /* đã rollback/commit trước đó */ }
+                            if (ex.Number == 1205 && attempt < maxAttempts)
                             {
-                                error = "Không tìm thấy ví của bạn. Cần " + Money(price) +
-                                        " để thuê " + hours + " giờ; hãy nạp tiền rồi thử lại.";
+                                System.Threading.Thread.Sleep(50);
+                                continue;
+                            }
+                            if (WalletService.IsUniqueViolation(ex))
+                            {
+                                RequestToken.Rotate(ViewState);
+                                ShowMsg("Yêu cầu thuê Docker GPU này đã được xử lý trước đó, ví không bị trừ lại.",
+                                    false, null);
                             }
                             else
                             {
-                                var balance = Convert.ToDecimal(balanceValue);
-                                if (balance < price)
-                                    error = "Số dư ví không đủ: cần " + Money(price) +
-                                            " cho " + hours + " giờ, số dư hiện tại " +
-                                            Money(balance) + ". Chưa trừ đồng nào; " +
-                                            "hãy nạp thêm hoặc chọn ít giờ hơn.";
+                                ShowMsg("Không thuê được Docker GPU do lỗi hệ thống. " +
+                                        "Giao dịch đã hủy toàn bộ, ví không bị trừ; hãy thử lại sau.",
+                                        false, null);
                             }
-                        }
-
-                        // (3) Khóa node đầu tiên còn đủ CPU/RAM/SSD/GPU cho gói.
-                        int? nodeId = null;
-                        if (error == null)
-                        {
-                            using (var cmd = new SqlCommand(
-                                "SELECT TOP 1 NodeId FROM Nodes WITH (UPDLOCK) " +
-                                "WHERE IsActive=1 AND CpuTotal-CpuUsed>=@cpu " +
-                                "AND RamTotalGb-RamUsedGb>=@ram " +
-                                "AND SsdTotalGb-SsdUsedGb>=@ssd " +
-                                "AND GpuTotal-GpuUsed>=@gpu ORDER BY NodeId",
-                                conn, tx))
-                            {
-                                cmd.Parameters.AddWithValue("@cpu", cpu);
-                                cmd.Parameters.AddWithValue("@ram", ram);
-                                cmd.Parameters.AddWithValue("@ssd", ssd);
-                                cmd.Parameters.AddWithValue("@gpu", gpu);
-                                var v = cmd.ExecuteScalar();
-                                if (v != null && v != DBNull.Value) nodeId = Convert.ToInt32(v);
-                            }
-                            if (!nodeId.HasValue)
-                                error = "Hết GPU trống cho gói này. Chưa trừ đồng nào; " +
-                                        "hãy chọn gói nhỏ hơn hoặc thử lại sau.";
-                        }
-
-                        if (error != null)
-                        {
-                            tx.Rollback();
-                            ShowMsg(error, false, null);
                             Bind();
                             return;
                         }
-
-                        // (4) Trừ ví + ghi giao dịch + giữ tài nguyên node + cấp máy
-                        // + log sử dụng + audit, tất cả trong cùng transaction.
-                        var charged = Exec(conn, tx,
-                            "UPDATE Wallets SET Balance=Balance-@price " +
-                            "WHERE UserId=@uid AND Balance>=@price",
-                            DataAccess.Param("@price", price),
-                            DataAccess.Param("@uid", uid));
-                        if (charged != 1)
-                            throw new InvalidOperationException("Không trừ được ví.");
-
-                        Exec(conn, tx,
-                            "INSERT INTO Transactions(UserId, Type, Amount, Note, IdempotencyKey) " +
-                            "VALUES(@uid, 'DockerGpu', -@price, @note, @key)",
-                            DataAccess.Param("@uid", uid),
-                            DataAccess.Param("@price", price),
-                            DataAccess.Param("@note", Truncate(
-                                "Thuê Docker GPU mô phỏng: " + imageLabel +
-                                ", gói " + planName + ", " + hours + " giờ", 300)),
-                            DataAccess.Param("@key",
-                                (object)WalletService.NormalizeKey(
-                                    RequestToken.Get(ViewState)) ?? DBNull.Value));
-
-                        Exec(conn, tx,
-                            "UPDATE Nodes SET CpuUsed=CpuUsed+@cpu, RamUsedGb=RamUsedGb+@ram, " +
-                            "SsdUsedGb=SsdUsedGb+@ssd, GpuUsed=GpuUsed+@gpu WHERE NodeId=@node",
-                            DataAccess.Param("@cpu", cpu),
-                            DataAccess.Param("@ram", ram),
-                            DataAccess.Param("@ssd", ssd),
-                            DataAccess.Param("@gpu", gpu),
-                            DataAccess.Param("@node", nodeId.Value));
-
-                        var ip = "10.20." + (nodeId.Value % 250 + 1) + "." +
-                                 new Random().Next(2, 250);
-                        using (var cmd = new SqlCommand(
-                            "INSERT INTO VirtualMachines(UserId, PlanId, NodeId, OsName, " +
-                            "IpAddress, Status, StartAt, ExpireAt) " +
-                            "OUTPUT INSERTED.VmId, INSERTED.ExpireAt " +
-                            "VALUES(@uid, @plan, @node, @os, @ip, 'Running', @start, @expire)",
-                            conn, tx))
+                        catch (Exception)
                         {
-                            cmd.Parameters.AddWithValue("@uid", uid);
-                            cmd.Parameters.AddWithValue("@plan", planId);
-                            cmd.Parameters.AddWithValue("@node", nodeId.Value);
-                            // OsName NVARCHAR(50): "Docker: " + nhãn image, cắt tối đa 50.
-                            cmd.Parameters.AddWithValue("@os",
-                                Truncate("Docker: " + imageLabel, 50));
-                            cmd.Parameters.AddWithValue("@ip", ip);
-                            cmd.Parameters.AddWithValue("@start", nowDb);
-                            cmd.Parameters.AddWithValue("@expire", nowDb.AddHours(hours));
-                            using (var reader = cmd.ExecuteReader())
-                            {
-                                reader.Read();
-                                vmId = Convert.ToInt32(reader["VmId"]);
-                                expireAt = Convert.ToDateTime(reader["ExpireAt"]);
-                            }
-                        }
-
-                        // Hóa đơn cùng transaction: doanh thu và hoàn tiền
-                        // khi hủy máy đối chiếu theo số đã trả thật.
-                        Exec(conn, tx,
-                            "INSERT INTO Invoices(UserId, VmId, Amount, DiscountPercent, Status, PeriodStart, PeriodEnd) " +
-                            "VALUES(@uid, @vm, @price, 0, 'Paid', @pstart, @pend)",
-                            DataAccess.Param("@uid", uid),
-                            DataAccess.Param("@vm", vmId),
-                            DataAccess.Param("@price", price),
-                            DataAccess.Param("@pstart", nowDb),
-                            DataAccess.Param("@pend", nowDb.AddHours(hours)));
-
-                        Exec(conn, tx,
-                            "INSERT INTO UsageLogs(VmId, CpuPercent, RamPercent, BandwidthMb) " +
-                            "VALUES(@vm, 5, 10, 0)",
-                            DataAccess.Param("@vm", vmId));
-
-                        Exec(conn, tx,
-                            "INSERT INTO AuditLogs(UserId, Action, Detail, IpAddress) " +
-                            "VALUES(@uid, 'RentDockerGpu', @detail, @ip)",
-                            DataAccess.Param("@uid", uid),
-                            DataAccess.Param("@detail", Truncate(
-                                "VmId=" + vmId + " Image=" + imageKey +
-                                " (" + imageLabel + ") PlanId=" + planId +
-                                " Hours=" + hours + " Price=" + price, 500)),
-                            DataAccess.Param("@ip",
-                                (object)Request.UserHostAddress ?? DBNull.Value));
-
-                        tx.Commit();
-                        RequestToken.Rotate(ViewState);
-                    }
-                    catch (SqlException ex)
-                    {
-                        try { tx.Rollback(); } catch { /* đã rollback/commit trước đó */ }
-                        if (WalletService.IsUniqueViolation(ex))
-                        {
-                            RequestToken.Rotate(ViewState);
-                            ShowMsg("Yêu cầu thuê Docker GPU này đã được xử lý trước đó, ví không bị trừ lại.",
-                                false, null);
-                        }
-                        else
-                        {
+                            try { tx.Rollback(); } catch { /* đã rollback/commit trước đó */ }
                             ShowMsg("Không thuê được Docker GPU do lỗi hệ thống. " +
                                     "Giao dịch đã hủy toàn bộ, ví không bị trừ; hãy thử lại sau.",
                                     false, null);
+                            Bind();
+                            return;
                         }
-                        Bind();
-                        return;
-                    }
-                    catch (Exception)
-                    {
-                        try { tx.Rollback(); } catch { /* đã rollback/commit trước đó */ }
-                        ShowMsg("Không thuê được Docker GPU do lỗi hệ thống. " +
-                                "Giao dịch đã hủy toàn bộ, ví không bị trừ; hãy thử lại sau.",
-                                false, null);
-                        Bind();
-                        return;
                     }
                 }
             }

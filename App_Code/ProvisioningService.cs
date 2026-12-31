@@ -209,6 +209,11 @@ namespace CloudCampus
                         }
                         if (planName == null)
                         { tx.Rollback(); return "Gói không tồn tại hoặc đã ngừng bán."; }
+                        if (billingCycle == "Yearly" && months > 10)
+                        { tx.Rollback(); return "Số năm thuê không hợp lệ (1–10 năm, tối đa 120 tháng)."; }
+                        int durationMonths = billingCycle == "Yearly" ? checked(months * 12) : months;
+                        if (durationMonths > 120)
+                        { tx.Rollback(); return "Tổng thời hạn thuê không hợp lệ (tối đa 120 tháng)."; }
                         monthly = PlanPricing.EffectivePrice(monthly, salePct);
 
                         // Xem trước % giảm để tính giá/kiểm tra số dư; lượt coupon
@@ -253,7 +258,8 @@ namespace CloudCampus
                             { tx.Rollback(); return couponError; }
                         }
                         int termDiscount = billingCycle == "Yearly" ? 0 : PlanPricing.GetTermDiscountPercent(months);
-                        int totalDiscount = Math.Max(0, Math.Min(100, termDiscount + discount));
+                        int totalDiscount = Math.Max(termDiscount, discount);
+                        totalDiscount = Math.Max(0, Math.Min(90, totalDiscount));
                         var price = Math.Round(monthly * months * (100 - totalDiscount) / 100m, 0);
 
                         var balanceValue = ScalarTx(conn, tx,
@@ -307,15 +313,17 @@ namespace CloudCampus
                             return "Số dư ví không đủ. Cần " + price.ToString("N0") + " đ.";
                         }
                         string rentUnit = billingCycle == "Yearly" ? "năm" : "tháng";
+                        string rentNote = "Thuê gói " + planName + " " + months + " " + rentUnit;
+                        if (salePct > 0)
+                            rentNote += " (giảm giá gói -" + salePct + "%)";
                         Exec(conn, tx,
                             "INSERT INTO Transactions(UserId,Type,Amount,Note,IdempotencyKey) VALUES(@uid,'Rent',-@price,@note,@key)",
                             DataAccess.Param("@uid", userId),
                             DataAccess.Param("@price", price),
-                            DataAccess.Param("@note", "Thuê gói " + planName + " " + months + " " + rentUnit),
+                            DataAccess.Param("@note", rentNote),
                             DataAccess.Param("@key",
                                 (object)WalletService.NormalizeKey(idempotencyKey) ?? DBNull.Value));
 
-                        int durationMonths = billingCycle == "Yearly" ? checked(months * 12) : months;
                         var ip = GenerateUniqueIp(conn, tx, nodeId);
                         var vmId = Convert.ToInt32(ScalarTx(conn, tx,
                             "INSERT INTO VirtualMachines(UserId,PlanId,NodeId,OsName,IpAddress,Status,StartAt,ExpireAt) " +
@@ -402,6 +410,7 @@ namespace CloudCampus
                         var nowDb = Convert.ToDateTime(ScalarTx(conn, tx, "SELECT GETDATE()"));
                         decimal price;
                         int termDiscount = 0;
+                        int salePct = 0;
                         DateTime expireAt;
                         string status;
                         string renewCycle = "Monthly";
@@ -422,14 +431,25 @@ namespace CloudCampus
                                     return "Không tìm thấy máy đang hoạt động của bạn (máy đã hủy không gia hạn được).";
                                 }
                                 decimal basePrice = Convert.ToDecimal(reader["PricePerMonth"]);
-                                int salePct = PlanPricing.ClampSale(reader["SalePercent"]);
+                                salePct = PlanPricing.ClampSale(reader["SalePercent"]);
                                 renewCycle = PlanPricing.NormalizeCycle(reader["BillingCycle"]);
                                 termDiscount = renewCycle == "Yearly" ? 0 : PlanPricing.GetTermDiscountPercent(months);
-                                termDiscount = Math.Max(0, Math.Min(100, termDiscount));
+                                termDiscount = Math.Max(0, Math.Min(90, termDiscount));
                                 price = Math.Round(PlanPricing.EffectivePrice(basePrice, salePct) * months * (100 - termDiscount) / 100m, 0);
                                 expireAt = Convert.ToDateTime(reader["ExpireAt"]);
                                 status = Convert.ToString(reader["Status"]);
                             }
+                        }
+                        if (renewCycle == "Yearly" && months > 10)
+                        {
+                            tx.Rollback();
+                            return "Số năm gia hạn không hợp lệ (1–10 năm, tối đa 120 tháng).";
+                        }
+                        int renewDurationMonths = renewCycle == "Yearly" ? checked(months * 12) : months;
+                        if (renewDurationMonths > 120)
+                        {
+                            tx.Rollback();
+                            return "Tổng thời hạn gia hạn không hợp lệ (tối đa 120 tháng).";
                         }
 
                         var charged = Exec(conn, tx,
@@ -463,14 +483,16 @@ namespace CloudCampus
                         }
 
                         var periodStart = expireAt > nowDb ? expireAt : nowDb;
-                        int renewDurationMonths = renewCycle == "Yearly" ? checked(months * 12) : months;
                         var periodEnd = periodStart.AddMonths(renewDurationMonths);
                         string renewUnit = renewCycle == "Yearly" ? "năm" : "tháng";
+                        string renewNote = "Gia hạn máy #" + vmId + " " + months + " " + renewUnit;
+                        if (salePct > 0)
+                            renewNote += " (giảm giá gói -" + salePct + "%)";
                         Exec(conn, tx,
                             "INSERT INTO Transactions(UserId,Type,Amount,Note,IdempotencyKey) VALUES(@uid,'Renew',-@price,@note,@key)",
                             DataAccess.Param("@uid", userId),
                             DataAccess.Param("@price", price),
-                            DataAccess.Param("@note", "Gia hạn máy #" + vmId + " " + months + " " + renewUnit),
+                            DataAccess.Param("@note", renewNote),
                             DataAccess.Param("@key",
                                 (object)WalletService.NormalizeKey(idempotencyKey) ?? DBNull.Value));
                         // Máy đang Stopped còn hạn thì giữ Stopped; máy
@@ -605,12 +627,14 @@ namespace CloudCampus
                         // Đọc hết hóa đơn trước rồi mới tính: hóa đơn cũ
                         // NULL kỳ cần biết đầu kỳ của hóa đơn có kỳ đứng
                         // sau để suy điểm kết thúc kỳ của nó.
+                        var invoiceIds = new List<int>();
                         var amounts = new List<decimal>();
                         var createdAts = new List<DateTime>();
                         var periodStarts = new List<DateTime?>();
                         var periodEnds = new List<DateTime?>();
+                        var invoiceRefunds = new List<decimal>();
                         using (var cmd = new SqlCommand(
-                            "SELECT Amount, CreatedAt, PeriodStart, PeriodEnd " +
+                            "SELECT InvoiceId, Amount, CreatedAt, PeriodStart, PeriodEnd " +
                             "FROM Invoices WITH (UPDLOCK) " +
                             "WHERE VmId=@vm AND UserId=@uid AND Status='Paid' " +
                             "ORDER BY InvoiceId", conn, tx))
@@ -621,6 +645,7 @@ namespace CloudCampus
                             {
                                 while (reader.Read())
                                 {
+                                    invoiceIds.Add(Convert.ToInt32(reader["InvoiceId"]));
                                     amounts.Add(Convert.ToDecimal(reader["Amount"]));
                                     createdAts.Add(Convert.ToDateTime(reader["CreatedAt"]));
                                     periodStarts.Add(reader["PeriodStart"] == DBNull.Value
@@ -629,6 +654,7 @@ namespace CloudCampus
                                     periodEnds.Add(reader["PeriodEnd"] == DBNull.Value
                                         ? (DateTime?)null
                                         : Convert.ToDateTime(reader["PeriodEnd"]));
+                                    invoiceRefunds.Add(0m);
                                 }
                             }
                         }
@@ -675,22 +701,59 @@ namespace CloudCampus
                                 var unusedStart = now > periodStart ? now : periodStart;
                                 var unusedSeconds = Math.Max(0.0,
                                     (periodEnd - unusedStart).TotalSeconds);
-                                var part = amount * (decimal)(unusedSeconds / periodSeconds);
+                                var part = Math.Round(amount * (decimal)(unusedSeconds / periodSeconds), 0);
                                 if (part > amount) part = amount;
+                                if (part < 0) part = 0;
+                                invoiceRefunds[i] = part;
                                 refund += part;
                             }
-                            refund = Math.Round(refund, 0);
                             if (refund > totalPaid) refund = totalPaid;
                         }
                         if (refund < 0) refund = 0;
 
                         if (refund > 0)
                         {
-                            Exec(conn, tx,
-                                "UPDATE Invoices SET Status='Refunded' " +
-                                "WHERE VmId=@vm AND UserId=@uid AND Status='Paid'",
-                                DataAccess.Param("@vm", vmId),
-                                DataAccess.Param("@uid", userId));
+                            var colLenObj = ScalarTx(conn, tx, "SELECT COL_LENGTH('Invoices', 'RefundedAmount')");
+                            bool hasRefundedAmountCol = colLenObj != null && colLenObj != DBNull.Value;
+                            for (var i = 0; i < invoiceIds.Count; i++)
+                            {
+                                var part = invoiceRefunds[i];
+                                var origAmount = amounts[i];
+                                if (part <= 0) continue;
+                                bool isFullRefund = origAmount > 0 && part >= origAmount;
+                                if (hasRefundedAmountCol)
+                                {
+                                    if (isFullRefund)
+                                    {
+                                        Exec(conn, tx,
+                                            "UPDATE Invoices SET Status='Refunded', RefundedAmount=@part " +
+                                            "WHERE InvoiceId=@invId AND VmId=@vm AND UserId=@uid AND Status='Paid'",
+                                            DataAccess.Param("@part", part),
+                                            DataAccess.Param("@invId", invoiceIds[i]),
+                                            DataAccess.Param("@vm", vmId),
+                                            DataAccess.Param("@uid", userId));
+                                    }
+                                    else
+                                    {
+                                        Exec(conn, tx,
+                                            "UPDATE Invoices SET RefundedAmount=@part " +
+                                            "WHERE InvoiceId=@invId AND VmId=@vm AND UserId=@uid AND Status='Paid'",
+                                            DataAccess.Param("@part", part),
+                                            DataAccess.Param("@invId", invoiceIds[i]),
+                                            DataAccess.Param("@vm", vmId),
+                                            DataAccess.Param("@uid", userId));
+                                    }
+                                }
+                                else if (isFullRefund)
+                                {
+                                    Exec(conn, tx,
+                                        "UPDATE Invoices SET Status='Refunded' " +
+                                        "WHERE InvoiceId=@invId AND VmId=@vm AND UserId=@uid AND Status='Paid'",
+                                        DataAccess.Param("@invId", invoiceIds[i]),
+                                        DataAccess.Param("@vm", vmId),
+                                        DataAccess.Param("@uid", userId));
+                                }
+                            }
                             Exec(conn, tx,
                                 "UPDATE Wallets SET Balance=Balance+@refund WHERE UserId=@uid",
                                 DataAccess.Param("@refund", refund),

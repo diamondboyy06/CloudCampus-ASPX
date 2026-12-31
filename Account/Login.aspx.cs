@@ -8,6 +8,8 @@ namespace CloudCampus
     public partial class Login : Page
     {
 
+        private static readonly string DummyHash = PasswordHasher.Hash(Guid.NewGuid().ToString("N"));
+
         protected void btnLogin_Click(object sender, EventArgs e)
         {
             var email = txtEmail.Text.Trim();
@@ -16,10 +18,19 @@ namespace CloudCampus
                 "CASE WHEN u.LockedUntil IS NOT NULL AND u.LockedUntil > GETDATE() THEN 1 ELSE 0 END AS IsLocked " +
                 "FROM Users u JOIN Roles r ON r.RoleId=u.RoleId " +
                 "WHERE u.Email=@email AND u.IsActive=1", DataAccess.Param("@email", email));
-            if (rows.Rows.Count == 0) { ShowError(); return; }
+            if (rows.Rows.Count == 0)
+            {
+                PasswordHasher.Verify(txtPassword.Text, DummyHash);
+                ShowError();
+                return;
+            }
             var u = rows.Rows[0];
             if (Convert.ToInt32(u["IsLocked"]) == 1)
-            { lblError.Text = "Tài khoản tạm khóa do đăng nhập sai nhiều lần. Thử lại sau."; lblError.Visible = true; return; }
+            {
+                PasswordHasher.Verify(txtPassword.Text, DummyHash);
+                ShowError();
+                return;
+            }
             if (!PasswordHasher.Verify(txtPassword.Text, u["PasswordHash"].ToString()))
             {
                 // Khóa 15 phút sau 5 lần sai liên tiếp; nếu khóa cũ đã hết hạn thì reset bộ đếm.

@@ -40,6 +40,7 @@ BEGIN
         FailedLoginCount INT NOT NULL DEFAULT 0,
         LockedUntil DATETIME NULL,
         IsActive BIT NOT NULL DEFAULT 1,
+        SessionVersion INT NOT NULL CONSTRAINT DF_Users_SessionVersion DEFAULT 1,
         CreatedAt DATETIME NOT NULL DEFAULT GETDATE(),
         /* Người giới thiệu (mã ?ref= khi đăng ký); NULL nếu đăng ký trực tiếp. */
         ReferredByUserId INT NULL REFERENCES Users(UserId)
@@ -200,6 +201,7 @@ BEGIN
         UserId INT NOT NULL REFERENCES Users(UserId),
         VmId INT NULL REFERENCES VirtualMachines(VmId),
         Amount DECIMAL(18,0) NOT NULL,
+        RefundedAmount DECIMAL(18,0) NOT NULL CONSTRAINT DF_Invoices_RefundedAmount DEFAULT 0,
         DiscountPercent INT NOT NULL DEFAULT 0 CHECK (DiscountPercent BETWEEN 0 AND 100),
         Status NVARCHAR(20) NOT NULL DEFAULT 'Paid' CHECK (Status IN ('Paid','Unpaid','Refunded')),
         /* Kỳ đã thanh toán của hóa đơn: gia hạn sớm kỳ sau bắt đầu khi kỳ
@@ -293,6 +295,8 @@ IF OBJECT_ID('dbo.Users', 'U') IS NOT NULL AND COL_LENGTH('dbo.Users', 'Referred
     ALTER TABLE Users ADD ReferredByUserId INT NULL;
 IF OBJECT_ID('dbo.Users', 'U') IS NOT NULL AND COL_LENGTH('dbo.Users', 'LastSeenAt') IS NULL
     ALTER TABLE Users ADD LastSeenAt DATETIME NULL;
+IF OBJECT_ID('dbo.Users', 'U') IS NOT NULL AND COL_LENGTH('dbo.Users', 'SessionVersion') IS NULL
+    ALTER TABLE dbo.Users ADD SessionVersion INT NOT NULL CONSTRAINT DF_Users_SessionVersion DEFAULT 1;
 IF OBJECT_ID('dbo.ApiKeys', 'U') IS NOT NULL AND COL_LENGTH('dbo.ApiKeys', 'UserId') IS NULL
     ALTER TABLE ApiKeys ADD UserId INT NOT NULL DEFAULT 0;
 IF OBJECT_ID('dbo.ApiKeys', 'U') IS NOT NULL AND COL_LENGTH('dbo.ApiKeys', 'Name') IS NULL
@@ -415,6 +419,8 @@ IF OBJECT_ID('dbo.Invoices', 'U') IS NOT NULL AND COL_LENGTH('dbo.Invoices', 'Vm
     ALTER TABLE Invoices ADD VmId INT NULL;
 IF OBJECT_ID('dbo.Invoices', 'U') IS NOT NULL AND COL_LENGTH('dbo.Invoices', 'Amount') IS NULL
     ALTER TABLE Invoices ADD Amount DECIMAL(18,0) NOT NULL DEFAULT 0;
+IF OBJECT_ID('dbo.Invoices', 'U') IS NOT NULL AND COL_LENGTH('dbo.Invoices', 'RefundedAmount') IS NULL
+    ALTER TABLE dbo.Invoices ADD RefundedAmount DECIMAL(18,0) NOT NULL CONSTRAINT DF_Invoices_RefundedAmount DEFAULT 0;
 IF OBJECT_ID('dbo.Invoices', 'U') IS NOT NULL AND COL_LENGTH('dbo.Invoices', 'DiscountPercent') IS NULL
     ALTER TABLE Invoices ADD DiscountPercent INT NOT NULL DEFAULT 0;
 IF OBJECT_ID('dbo.Invoices', 'U') IS NOT NULL AND COL_LENGTH('dbo.Invoices', 'Status') IS NULL
@@ -628,6 +634,31 @@ IF OBJECT_ID('dbo.ChatThreads', 'U') IS NOT NULL AND NOT EXISTS (SELECT 1 FROM s
     CREATE INDEX IX_ChatThreads_Customer ON dbo.ChatThreads(CustomerUserId, UpdatedAt DESC);
 IF OBJECT_ID('dbo.ChatMessages', 'U') IS NOT NULL AND NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name='IX_ChatMessages_ThreadId' AND object_id=OBJECT_ID('dbo.ChatMessages'))
     CREATE INDEX IX_ChatMessages_ThreadId ON dbo.ChatMessages(ThreadId, MessageId ASC);
+GO
+
+/* ---------- Ràng buộc toàn vẹn dữ liệu & index bổ sung (idempotent) ---------- */
+SET ANSI_NULLS ON;
+SET QUOTED_IDENTIFIER ON;
+IF OBJECT_ID('dbo.Plans', 'U') IS NOT NULL AND NOT EXISTS (SELECT 1 FROM sys.check_constraints WHERE name = 'CK_Plans_SalePercent')
+    ALTER TABLE dbo.Plans ADD CONSTRAINT CK_Plans_SalePercent CHECK (SalePercent BETWEEN 0 AND 90);
+IF OBJECT_ID('dbo.Plans', 'U') IS NOT NULL AND NOT EXISTS (SELECT 1 FROM sys.check_constraints WHERE name = 'CK_Plans_BillingCycle')
+    ALTER TABLE dbo.Plans ADD CONSTRAINT CK_Plans_BillingCycle CHECK (BillingCycle IN ('Monthly', 'Yearly'));
+IF OBJECT_ID('dbo.Plans', 'U') IS NOT NULL AND NOT EXISTS (SELECT 1 FROM sys.check_constraints WHERE name = 'CK_Plans_PlanStatus')
+    ALTER TABLE dbo.Plans ADD CONSTRAINT CK_Plans_PlanStatus CHECK (PlanStatus IN ('Active', 'Scheduled', 'OutOfStock', 'Discontinued'));
+IF OBJECT_ID('dbo.Invoices', 'U') IS NOT NULL AND NOT EXISTS (SELECT 1 FROM sys.check_constraints WHERE name = 'CK_Invoices_Amount')
+    ALTER TABLE dbo.Invoices ADD CONSTRAINT CK_Invoices_Amount CHECK (Amount >= 0);
+IF OBJECT_ID('dbo.ChatThreads', 'U') IS NOT NULL AND NOT EXISTS (SELECT 1 FROM sys.check_constraints WHERE name = 'CK_ChatThreads_Status')
+    ALTER TABLE dbo.ChatThreads ADD CONSTRAINT CK_ChatThreads_Status CHECK (Status IN ('Open', 'InProgress', 'Closed'));
+IF OBJECT_ID('dbo.ChatMessages', 'U') IS NOT NULL AND NOT EXISTS (SELECT 1 FROM sys.check_constraints WHERE name = 'CK_ChatMessages_SenderRole')
+    ALTER TABLE dbo.ChatMessages ADD CONSTRAINT CK_ChatMessages_SenderRole CHECK (SenderRole IN ('Customer', 'Technician', 'Admin'));
+IF OBJECT_ID('dbo.Users', 'U') IS NOT NULL AND NOT EXISTS (SELECT 1 FROM sys.check_constraints WHERE name = 'CK_Users_FailedLoginCount')
+    ALTER TABLE dbo.Users ADD CONSTRAINT CK_Users_FailedLoginCount CHECK (FailedLoginCount >= 0);
+IF OBJECT_ID('dbo.UsageLogs', 'U') IS NOT NULL AND NOT EXISTS (SELECT 1 FROM sys.check_constraints WHERE name = 'CK_UsageLogs_BandwidthMb')
+    ALTER TABLE dbo.UsageLogs ADD CONSTRAINT CK_UsageLogs_BandwidthMb CHECK (BandwidthMb >= 0);
+IF OBJECT_ID('dbo.VirtualMachines', 'U') IS NOT NULL AND NOT EXISTS (SELECT 1 FROM sys.check_constraints WHERE name = 'CK_VirtualMachines_Dates')
+    ALTER TABLE dbo.VirtualMachines ADD CONSTRAINT CK_VirtualMachines_Dates CHECK (ExpireAt >= StartAt);
+IF OBJECT_ID('dbo.ApiKeys', 'U') IS NOT NULL AND NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = 'IX_ApiKeys_KeyHash' AND object_id = OBJECT_ID('dbo.ApiKeys'))
+    CREATE INDEX IX_ApiKeys_KeyHash ON dbo.ApiKeys(KeyHash);
 GO
 
 /* ---------- Đối chiếu đủ 18 bảng ---------- */

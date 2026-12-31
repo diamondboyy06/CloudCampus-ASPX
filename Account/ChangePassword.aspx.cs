@@ -69,10 +69,34 @@ namespace CloudCampus
             Session.Remove(FailCountKey);
             Session.Remove(LockUntilKey);
 
-            DataAccess.Execute(
-                "UPDATE Users SET PasswordHash=@hash, FailedLoginCount=0, LockedUntil=NULL WHERE UserId=@id",
-                DataAccess.Param("@hash", PasswordHasher.Hash(txtNew.Text)),
-                DataAccess.Param("@id", AuthHelper.CurrentUserId.Value));
+            string newHash = PasswordHasher.Hash(txtNew.Text);
+            int uid = AuthHelper.CurrentUserId.Value;
+            try
+            {
+                var newVerObj = DataAccess.Scalar(
+                    "UPDATE Users SET PasswordHash=@hash, FailedLoginCount=0, LockedUntil=NULL, " +
+                    "SessionVersion=ISNULL(SessionVersion,0)+1 " +
+                    "OUTPUT INSERTED.SessionVersion WHERE UserId=@id",
+                    DataAccess.Param("@hash", newHash),
+                    DataAccess.Param("@id", uid));
+                if (newVerObj != null && newVerObj != DBNull.Value)
+                    Session["SessionVersion"] = Convert.ToInt32(newVerObj);
+            }
+            catch (System.Data.SqlClient.SqlException ex)
+            {
+                // Fallback an toàn nếu cột SessionVersion chưa tồn tại trong giai đoạn rollout.
+                if (ex.Number == 207)
+                {
+                    DataAccess.Execute(
+                        "UPDATE Users SET PasswordHash=@hash, FailedLoginCount=0, LockedUntil=NULL WHERE UserId=@id",
+                        DataAccess.Param("@hash", newHash),
+                        DataAccess.Param("@id", uid));
+                }
+                else
+                {
+                    throw;
+                }
+            }
             // Audit log chỉ ghi hành động, tuyệt đối không ghi mật khẩu/hash.
             AuditLog.Write("ChangePassword", "Đổi mật khẩu thành công");
             txtCurrent.Text = txtNew.Text = txtConfirm.Text = "";

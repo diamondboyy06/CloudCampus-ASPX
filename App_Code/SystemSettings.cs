@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Globalization;
 using System.Web;
 using System.Web.Caching;
@@ -104,6 +105,36 @@ namespace CloudCampus
             }
         }
 
+        public static void Invalidate(string key)
+        {
+            if (string.IsNullOrEmpty(key)) return;
+            HttpRuntime.Cache.Remove(CachePrefix + key);
+        }
+
+        public static void InvalidateAll()
+        {
+            var keysToRemove = new List<string>();
+            var enumerator = HttpRuntime.Cache.GetEnumerator();
+            while (enumerator.MoveNext())
+            {
+                var cacheKey = enumerator.Key as string;
+                if (cacheKey != null && cacheKey.StartsWith(CachePrefix, StringComparison.Ordinal))
+                {
+                    keysToRemove.Add(cacheKey);
+                }
+            }
+            foreach (var cacheKey in keysToRemove)
+            {
+                HttpRuntime.Cache.Remove(cacheKey);
+            }
+            Invalidate(MaintenanceMode);
+            Invalidate(MaintenanceMessage);
+            Invalidate(TermDiscount3M);
+            Invalidate(TermDiscount6M);
+            Invalidate(TermDiscount12M);
+            Invalidate(ReferralReward);
+        }
+
         /// <summary>Upsert một khóa. Ném exception nếu bảng chưa có để nơi gọi báo migration.</summary>
         public static void Set(string key, string value)
         {
@@ -119,7 +150,7 @@ namespace CloudCampus
                 "WHEN NOT MATCHED THEN INSERT ([Key], [Value]) VALUES (@key, @value);",
                 DataAccess.Param("@key", key),
                 DataAccess.Param("@value", safeValue));
-            HttpRuntime.Cache.Remove(CachePrefix + key);
+            Invalidate(key);
         }
     }
 }

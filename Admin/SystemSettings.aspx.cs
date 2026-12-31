@@ -148,6 +148,10 @@ namespace CloudCampus
                                 }
                             }
                             tx.Commit();
+                            foreach (var kv in pairs)
+                            {
+                                System.Web.HttpRuntime.Cache.Remove("CC_SETTING_" + kv.Key);
+                            }
                         }
                         catch
                         {

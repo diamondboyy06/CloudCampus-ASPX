@@ -5,50 +5,17 @@
     protected void Page_Load(object sender, EventArgs e)
     {
         var code = (Request.QueryString["code"] ?? "").Trim();
-        var errPath = (Request.QueryString["aspxerrorpath"] ?? "").Trim();
         var lastEx = Server.GetLastError();
         if (lastEx != null) lastEx = lastEx.GetBaseException();
+        var httpEx = lastEx as HttpException;
 
-        if (code == "404")
+        if (code == "404" || (httpEx != null && httpEx.GetHttpCode() == 404))
         {
             IsNotFound = true;
-        }
-        else if (!string.IsNullOrEmpty(code))
-        {
-            IsNotFound = false;
-        }
-        else if (lastEx != null)
-        {
-            var httpEx = lastEx as HttpException;
-            IsNotFound = httpEx != null && httpEx.GetHttpCode() == 404;
-        }
-        else if (!string.IsNullOrEmpty(errPath))
-        {
-            // Web.config không truyền ?code=, nên nếu aspxerrorpath trỏ tới một file tồn tại
-            // thì nhiều khả năng đây là lỗi 500 hoặc RequestValidation thay vì 404.
-            int qIdx = errPath.IndexOf('?');
-            string cleanPath = qIdx >= 0 ? errPath.Substring(0, qIdx) : errPath;
-            if (cleanPath.StartsWith("/") && !cleanPath.StartsWith("//")
-                && cleanPath.IndexOf('\\') < 0 && !cleanPath.Contains(".."))
-            {
-                try
-                {
-                    string mapped = Server.MapPath("~" + cleanPath);
-                    IsNotFound = !System.IO.File.Exists(mapped);
-                }
-                catch
-                {
-                    IsNotFound = false;
-                }
-            }
-            else
-            {
-                IsNotFound = false;
-            }
         }
         else
         {
-            IsNotFound = true;
+            IsNotFound = false;
         }
 
         if (IsNotFound)

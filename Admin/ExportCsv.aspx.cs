@@ -46,7 +46,7 @@ namespace CloudCampus
                     break;
                 case "users":
                     // Chỉ chọn các cột liệt kê rõ ràng; không lấy cột mật khẩu/mã băm.
-                    sql = "SELECT u.UserId, u.Email, u.FullName, u.Phone, r.Name AS Role, " +
+                    sql = "SELECT TOP (10000) u.UserId, u.Email, u.FullName, u.Phone, r.Name AS Role, " +
                           "u.IsActive, ISNULL(w.Balance, 0) AS Balance, u.CreatedAt " +
                           "FROM Users u JOIN Roles r ON r.RoleId = u.RoleId " +
                           "LEFT JOIN Wallets w ON w.UserId = u.UserId ORDER BY u.UserId";

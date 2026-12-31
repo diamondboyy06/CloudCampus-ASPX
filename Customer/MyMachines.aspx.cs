@@ -14,7 +14,7 @@ namespace CloudCampus
         private void Bind()
         {
             var dt = DataAccess.Query(
-                "SELECT vm.*, p.Name AS PlanName, p.Category, p.BillingCycle, p.CpuCores, p.RamGb, p.SsdGb, p.GpuCount, n.Name AS NodeName " +
+                "SELECT TOP (100) vm.*, p.Name AS PlanName, p.Category, p.BillingCycle, p.CpuCores, p.RamGb, p.SsdGb, p.GpuCount, n.Name AS NodeName " +
                 "FROM VirtualMachines vm JOIN Plans p ON p.PlanId=vm.PlanId " +
                 "JOIN Nodes n ON n.NodeId=vm.NodeId " +
                 "WHERE vm.UserId=@uid ORDER BY vm.VmId DESC",

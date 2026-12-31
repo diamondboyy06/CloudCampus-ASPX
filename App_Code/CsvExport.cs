@@ -97,17 +97,37 @@ namespace CloudCampus
             return EscapeCsv(Convert.ToString(value, CultureInfo.InvariantCulture), false);
         }
 
+        private static bool IsLeadingIgnored(char c)
+        {
+            return char.IsWhiteSpace(c)
+                || c == '\uFEFF'
+                || c == '\u200B'
+                || c == '\u200C'
+                || c == '\u200D';
+        }
+
+        private static string TrimLeadingWhitespaceAndZeroWidth(string value)
+        {
+            if (string.IsNullOrEmpty(value)) return string.Empty;
+            int i = 0;
+            while (i < value.Length && IsLeadingIgnored(value[i]))
+            {
+                i++;
+            }
+            return i == 0 ? value : value.Substring(i);
+        }
+
         private static bool IsFormulaTrigger(char c)
         {
             return c == '=' || c == '+' || c == '-' || c == '@'
                 || c == '\t' || c == '\r' || c == '\n' || c == '|'
-                || c == '＝' || c == '＋' || c == '－' || c == '＠';
+                || c == '＝' || c == '＋' || c == '－' || c == '＠' || c == '｜';
         }
 
         /// <summary>
         /// Chống CSV injection + quote chuẩn CSV.
-        /// Ô chữ bắt đầu (hoặc sau khoảng trắng đầu) bằng = + - @ \t \r \n |
-        /// hoặc dạng toàn chiều rộng ＝＋－＠ được tiền tố dấu nháy đơn mà vẫn
+        /// Ô chữ bắt đầu (hoặc sau khoảng trắng đầu / ký tự zero-width) bằng = + - @ \t \r \n |
+        /// hoặc dạng toàn chiều rộng ＝＋－＠｜ được tiền tố dấu nháy đơn mà vẫn
         /// giữ nguyên khoảng trắng gốc để Excel/Sheets hiểu là chữ.
         /// Ô chứa dấu phẩy, dấu ngoặc kép, tab hoặc xuống dòng được bọc ngoặc kép,
         /// ngoặc kép bên trong nhân đôi.
@@ -119,7 +139,7 @@ namespace CloudCampus
             if (isText)
             {
                 char first = value[0];
-                string trimmed = value.TrimStart(' ', '\t', '\r', '\n');
+                string trimmed = TrimLeadingWhitespaceAndZeroWidth(value);
                 if (IsFormulaTrigger(first) || (trimmed.Length > 0 && IsFormulaTrigger(trimmed[0])))
                 {
                     value = "'" + value;
