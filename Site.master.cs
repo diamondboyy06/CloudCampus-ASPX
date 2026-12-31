@@ -56,7 +56,7 @@ namespace CloudCampus
             lnkAdminHeader.Visible = loggedIn && AuthHelper.CurrentRole == Roles.Admin;
             lnkChatHeader.Visible = loggedIn && AuthHelper.CurrentRole == Roles.Technician;
             lnkChatHeader.NavigateUrl = "~/Tech/Chat.aspx";
-            lnkHeaderCart.Visible = !loggedIn || AuthHelper.CurrentRole == Roles.Customer;
+            lnkHeaderCart.Visible = true;
         }
 
         protected override void OnPreRender(EventArgs e)

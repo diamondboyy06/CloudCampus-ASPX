@@ -73,6 +73,15 @@ namespace CloudCampus
             return string.Format("DH-{0:yyyyMMdd}-{1:D6}-{2:D2}", dt, id, Checksum(id, 53L, 29L));
         }
 
+        public static string InvoiceCode(object invoiceIdObj, object createdAtObj)
+        {
+            int id;
+            DateTime dt;
+            if (!TryToPositiveInt(invoiceIdObj, out id) || !TryToDate(createdAtObj, out dt))
+                return string.Empty;
+            return string.Format("HD-{0:yyyyMMdd}-{1:D6}-{2:D2}", dt, id, Checksum(id, 67L, 37L));
+        }
+
         public static string TransactionCode(object txIdObj, object createdAtObj)
         {
             int id;

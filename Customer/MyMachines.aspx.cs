@@ -9,7 +9,7 @@ namespace CloudCampus
     {
 
         protected void Page_Load(object sender, EventArgs e)
-        { AuthHelper.RequireRole(Roles.Customer); if (!IsPostBack) { RequestToken.Get(ViewState); /* seed token ở GET: bấm đúp dùng chung token */ Bind(); } }
+        { AuthHelper.RequireRole(Roles.Customer, Roles.Technician, Roles.Admin); if (!IsPostBack) { RequestToken.Get(ViewState); /* seed token ở GET: bấm đúp dùng chung token */ Bind(); } }
 
         private void Bind()
         {

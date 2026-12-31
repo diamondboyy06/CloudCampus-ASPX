@@ -16,7 +16,7 @@
     <div>
         <span class="wc-chip">
             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="5" width="20" height="14" rx="2"/><line x1="2" y1="10" x2="22" y2="10"/></svg>
-            CLOUDCAMPUS STUDENT WALLET · ATOMIC LEDGER
+            CLOUDCAMPUS WALLET · ATOMIC LEDGER
         </span>
         <p class="wc-balance"><asp:Label ID="lblBalance" runat="server" /></p>
         <p class="wc-sub">Thuê và gia hạn trừ trực tiếp vào số dư ví. Hủy máy bất cứ lúc nào để tự động hoàn tiền phần thời gian chưa sử dụng.</p>

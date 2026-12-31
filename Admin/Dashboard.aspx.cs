@@ -16,8 +16,9 @@ namespace CloudCampus
             lblUsers.Text = DataAccess.Scalar("SELECT COUNT(*) FROM Users").ToString();
             lblVms.Text = DataAccess.Scalar("SELECT COUNT(*) FROM VirtualMachines WHERE Status='Running'").ToString();
             lblRevenue.Text = string.Format("{0:N0} đ",
-                DataAccess.Scalar("SELECT ISNULL(-SUM(Amount),0) FROM Transactions " +
-                "WHERE Type IN ('Rent','Renew','DockerGpu','Refund')"));
+                DataAccess.Scalar(
+                    "SELECT ISNULL((SELECT -SUM(Amount) FROM Transactions WHERE Type IN ('Rent','Renew','DockerGpu','Refund')), 0) " +
+                    "+ ISNULL((SELECT SUM(TotalAmount) FROM Orders WHERE Status='Approved'), 0)"));
             lblTickets.Text = DataAccess.Scalar("SELECT COUNT(*) FROM SupportTickets WHERE Status='Open'").ToString();
             litRevenueChart.Text = BuildRevenueChart();
             litAuditCmd.Text = BuildAuditConsole();
@@ -70,12 +71,13 @@ namespace CloudCampus
         private string BuildRevenueChart()
         {
             var rows = DataAccess.Query(
-                "SELECT YEAR(CreatedAt) AS Y, MONTH(CreatedAt) AS M, " +
-                "ISNULL(-SUM(Amount),0) AS Revenue " +
-                "FROM Transactions " +
-                "WHERE Type IN ('Rent','Renew','DockerGpu','Refund') " +
-                "AND CreatedAt >= DATEADD(MONTH, -5, DATEFROMPARTS(YEAR(GETDATE()), MONTH(GETDATE()), 1)) " +
-                "GROUP BY YEAR(CreatedAt), MONTH(CreatedAt)");
+                "SELECT YEAR(dt) AS Y, MONTH(dt) AS M, ISNULL(SUM(rev), 0) AS Revenue FROM (" +
+                "  SELECT CreatedAt AS dt, -Amount AS rev FROM Transactions WHERE Type IN ('Rent','Renew','DockerGpu','Refund') " +
+                "  UNION ALL " +
+                "  SELECT ISNULL(ReviewedAt, CreatedAt) AS dt, TotalAmount AS rev FROM Orders WHERE Status='Approved'" +
+                ") x " +
+                "WHERE dt >= DATEADD(MONTH, -5, DATEFROMPARTS(YEAR(GETDATE()), MONTH(GETDATE()), 1)) " +
+                "GROUP BY YEAR(dt), MONTH(dt)");
 
             var revenueByMonth = new Dictionary<string, decimal>();
             foreach (System.Data.DataRow row in rows.Rows)

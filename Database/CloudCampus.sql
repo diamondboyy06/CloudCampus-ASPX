@@ -661,7 +661,92 @@ IF OBJECT_ID('dbo.ApiKeys', 'U') IS NOT NULL AND NOT EXISTS (SELECT 1 FROM sys.i
     CREATE INDEX IX_ApiKeys_KeyHash ON dbo.ApiKeys(KeyHash);
 GO
 
-/* ---------- Đối chiếu đủ 18 bảng ---------- */
+/* ---------- Hệ thống Đơn hàng, Thanh toán & Yêu cầu Hoàn hàng/Tiền (idempotent) ---------- */
+SET ANSI_NULLS ON;
+SET QUOTED_IDENTIFIER ON;
+IF OBJECT_ID('dbo.Orders', 'U') IS NULL
+CREATE TABLE dbo.Orders (
+    OrderId INT IDENTITY(1,1) PRIMARY KEY,
+    BuyerUserId INT NOT NULL REFERENCES Users(UserId),
+    Status NVARCHAR(24) NOT NULL DEFAULT 'PendingApproval'
+        CONSTRAINT CK_Orders_Status CHECK (Status IN ('PendingPayment', 'PendingApproval', 'Approved', 'Rejected', 'Cancelled')),
+    PaymentMethod NVARCHAR(24) NOT NULL
+        CONSTRAINT CK_Orders_PaymentMethod CHECK (PaymentMethod IN ('Wallet', 'BankTransfer', 'VNPaySim')),
+    PaymentRef NVARCHAR(64) NULL,
+    SubtotalAmount DECIMAL(18,0) NOT NULL CONSTRAINT CK_Orders_Subtotal CHECK (SubtotalAmount >= 0),
+    DiscountAmount DECIMAL(18,0) NOT NULL DEFAULT 0 CONSTRAINT CK_Orders_Discount CHECK (DiscountAmount >= 0),
+    TotalAmount DECIMAL(18,0) NOT NULL CONSTRAINT CK_Orders_Total CHECK (TotalAmount >= 0),
+    CouponCode NVARCHAR(50) NULL,
+    BuyerNote NVARCHAR(500) NULL,
+    ApprovedByUserId INT NULL REFERENCES Users(UserId),
+    ApproverNote NVARCHAR(500) NULL,
+    PaidAt DATETIME NULL,
+    ReviewedAt DATETIME NULL,
+    IdempotencyKey NVARCHAR(64) NULL,
+    CreatedAt DATETIME NOT NULL DEFAULT GETDATE(),
+    UpdatedAt DATETIME NOT NULL DEFAULT GETDATE()
+);
+IF OBJECT_ID('dbo.OrderItems', 'U') IS NULL
+CREATE TABLE dbo.OrderItems (
+    OrderItemId INT IDENTITY(1,1) PRIMARY KEY,
+    OrderId INT NOT NULL REFERENCES Orders(OrderId),
+    PlanId INT NOT NULL REFERENCES Plans(PlanId),
+    PlanName NVARCHAR(100) NOT NULL,
+    Category NVARCHAR(20) NOT NULL,
+    BillingCycle NVARCHAR(20) NOT NULL
+        CONSTRAINT CK_OrderItems_Cycle CHECK (BillingCycle IN ('Monthly', 'Yearly')),
+    OsName NVARCHAR(50) NOT NULL DEFAULT 'Ubuntu 22.04',
+    Months INT NOT NULL CONSTRAINT CK_OrderItems_Months CHECK (Months BETWEEN 1 AND 12),
+    UnitPrice DECIMAL(18,0) NOT NULL CONSTRAINT CK_OrderItems_UnitPrice CHECK (UnitPrice >= 0),
+    SalePercent INT NOT NULL DEFAULT 0 CONSTRAINT CK_OrderItems_Sale CHECK (SalePercent BETWEEN 0 AND 90),
+    TermDiscountPercent INT NOT NULL DEFAULT 0 CONSTRAINT CK_OrderItems_TermDisc CHECK (TermDiscountPercent BETWEEN 0 AND 90),
+    CouponDiscountPercent INT NOT NULL DEFAULT 0 CONSTRAINT CK_OrderItems_CouponDisc CHECK (CouponDiscountPercent BETWEEN 0 AND 90),
+    CouponCode NVARCHAR(50) NULL,
+    LineTotal DECIMAL(18,0) NOT NULL CONSTRAINT CK_OrderItems_LineTotal CHECK (LineTotal >= 0),
+    ProvisionedVmId INT NULL REFERENCES VirtualMachines(VmId),
+    ProvisionedInvoiceId INT NULL REFERENCES Invoices(InvoiceId),
+    ItemStatus NVARCHAR(24) NOT NULL DEFAULT 'Pending'
+        CONSTRAINT CK_OrderItems_Status CHECK (ItemStatus IN ('Pending', 'Provisioned', 'Failed', 'RefundRequested', 'Refunded', 'Cancelled'))
+);
+IF OBJECT_ID('dbo.RefundRequests', 'U') IS NULL
+CREATE TABLE dbo.RefundRequests (
+    RefundRequestId INT IDENTITY(1,1) PRIMARY KEY,
+    OrderId INT NULL REFERENCES Orders(OrderId),
+    OrderItemId INT NULL REFERENCES OrderItems(OrderItemId),
+    VmId INT NULL REFERENCES VirtualMachines(VmId),
+    InvoiceId INT NULL REFERENCES Invoices(InvoiceId),
+    BuyerUserId INT NOT NULL REFERENCES Users(UserId),
+    Reason NVARCHAR(500) NOT NULL,
+    RequestedAmount DECIMAL(18,0) NOT NULL CONSTRAINT CK_RefundRequests_ReqAmt CHECK (RequestedAmount >= 0),
+    ApprovedAmount DECIMAL(18,0) NOT NULL DEFAULT 0 CONSTRAINT CK_RefundRequests_AppAmt CHECK (ApprovedAmount >= 0),
+    Status NVARCHAR(20) NOT NULL DEFAULT 'Pending'
+        CONSTRAINT CK_RefundRequests_Status CHECK (Status IN ('Pending', 'Approved', 'Rejected', 'Cancelled')),
+    ReviewedByUserId INT NULL REFERENCES Users(UserId),
+    ReviewNote NVARCHAR(500) NULL,
+    CreatedAt DATETIME NOT NULL DEFAULT GETDATE(),
+    ReviewedAt DATETIME NULL
+);
+IF OBJECT_ID('dbo.Orders', 'U') IS NOT NULL AND COL_LENGTH('dbo.Orders', 'CouponCode') < 100
+    ALTER TABLE dbo.Orders ALTER COLUMN CouponCode NVARCHAR(50) NULL;
+IF OBJECT_ID('dbo.OrderItems', 'U') IS NOT NULL AND COL_LENGTH('dbo.OrderItems', 'CouponCode') < 100
+    ALTER TABLE dbo.OrderItems ALTER COLUMN CouponCode NVARCHAR(50) NULL;
+IF OBJECT_ID('dbo.Orders', 'U') IS NOT NULL AND NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = 'UX_Orders_Buyer_IdempotencyKey' AND object_id = OBJECT_ID('dbo.Orders'))
+    CREATE UNIQUE INDEX UX_Orders_Buyer_IdempotencyKey ON dbo.Orders(BuyerUserId, IdempotencyKey) WHERE IdempotencyKey IS NOT NULL;
+IF OBJECT_ID('dbo.Orders', 'U') IS NOT NULL AND NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = 'IX_Orders_Status_CreatedAt' AND object_id = OBJECT_ID('dbo.Orders'))
+    CREATE INDEX IX_Orders_Status_CreatedAt ON dbo.Orders(Status, CreatedAt DESC);
+IF OBJECT_ID('dbo.Orders', 'U') IS NOT NULL AND NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = 'IX_Orders_Buyer_OrderId' AND object_id = OBJECT_ID('dbo.Orders'))
+    CREATE INDEX IX_Orders_Buyer_OrderId ON dbo.Orders(BuyerUserId, OrderId DESC);
+IF OBJECT_ID('dbo.OrderItems', 'U') IS NOT NULL AND NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = 'IX_OrderItems_OrderId' AND object_id = OBJECT_ID('dbo.OrderItems'))
+    CREATE INDEX IX_OrderItems_OrderId ON dbo.OrderItems(OrderId);
+IF OBJECT_ID('dbo.RefundRequests', 'U') IS NOT NULL AND NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = 'UX_RefundRequests_Pending_Vm' AND object_id = OBJECT_ID('dbo.RefundRequests'))
+    CREATE UNIQUE INDEX UX_RefundRequests_Pending_Vm ON dbo.RefundRequests(VmId) WHERE VmId IS NOT NULL AND Status = 'Pending';
+IF OBJECT_ID('dbo.RefundRequests', 'U') IS NOT NULL AND NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = 'IX_RefundRequests_Status_CreatedAt' AND object_id = OBJECT_ID('dbo.RefundRequests'))
+    CREATE INDEX IX_RefundRequests_Status_CreatedAt ON dbo.RefundRequests(Status, CreatedAt DESC);
+IF OBJECT_ID('dbo.RefundRequests', 'U') IS NOT NULL AND NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = 'IX_RefundRequests_Buyer' AND object_id = OBJECT_ID('dbo.RefundRequests'))
+    CREATE INDEX IX_RefundRequests_Buyer ON dbo.RefundRequests(BuyerUserId, RefundRequestId DESC);
+GO
+
+/* ---------- Đối chiếu đủ 21 bảng ---------- */
 SELECT t.TableName,
        CASE WHEN OBJECT_ID('dbo.' + t.TableName, 'U') IS NOT NULL
             THEN N'OK' ELSE N'THIẾU' END AS TrangThai
@@ -669,8 +754,9 @@ FROM (VALUES
     ('Roles'), ('Users'), ('ApiKeys'), ('Plans'), ('Nodes'), ('Wallets'),
     ('VirtualMachines'), ('Snapshots'), ('FirewallRules'), ('Settings'),
     ('Transactions'), ('Invoices'), ('Coupons'), ('UsageLogs'),
-    ('SupportTickets'), ('AuditLogs'), ('ChatThreads'), ('ChatMessages')
+    ('SupportTickets'), ('AuditLogs'), ('ChatThreads'), ('ChatMessages'),
+    ('Orders'), ('OrderItems'), ('RefundRequests')
 ) AS t(TableName);
 GO
-PRINT N'CloudCampus database sẵn sàng (18/18 bảng, script idempotent, chạy lại không xóa dữ liệu).';
+PRINT N'CloudCampus database sẵn sàng (21/21 bảng, script idempotent, chạy lại không xóa dữ liệu).';
 GO

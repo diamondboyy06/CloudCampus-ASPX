@@ -10,12 +10,12 @@ namespace CloudCampus
 
         protected string FormatOrderCode(object idObj, object createdObj)
         {
-            return EntityCode.OrderCode(idObj, createdObj);
+            return EntityCode.InvoiceCode(idObj, createdObj);
         }
 
         protected void Page_Load(object sender, EventArgs e)
         {
-            AuthHelper.RequireRole(Roles.Customer);
+            AuthHelper.RequireRole(Roles.Customer, Roles.Technician, Roles.Admin);
             gv.DataSource = DataAccess.Query(
                 "SELECT TOP (200) * FROM Invoices WHERE UserId=@uid ORDER BY InvoiceId DESC",
                 DataAccess.Param("@uid", AuthHelper.CurrentUserId.Value));

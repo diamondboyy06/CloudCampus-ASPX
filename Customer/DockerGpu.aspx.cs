@@ -34,7 +34,7 @@ namespace CloudCampus
 
         protected void Page_Load(object sender, EventArgs e)
         {
-            AuthHelper.RequireRole(Roles.Customer);
+            AuthHelper.RequireRole(Roles.Customer, Roles.Technician, Roles.Admin);
             if (!IsPostBack) { RequestToken.Get(ViewState); /* seed token ở GET: bấm đúp dùng chung token */ Bind(); }
         }
 
@@ -181,7 +181,7 @@ namespace CloudCampus
         protected void btnRent_Click(object sender, EventArgs e)
         {
             // Kiểm tra quyền lại trong handler, không chỉ ở Page_Load.
-            AuthHelper.RequireRole(Roles.Customer);
+            AuthHelper.RequireRole(Roles.Customer, Roles.Technician, Roles.Admin);
             var uid = AuthHelper.CurrentUserId.Value;
 
             // Validate server-side cả 3 đầu vào, không tin postback.

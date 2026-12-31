@@ -10,7 +10,7 @@ namespace CloudCampus
     {
 
         protected void Page_Load(object sender, EventArgs e)
-        { AuthHelper.RequireRole(Roles.Customer); if (!IsPostBack) { RequestToken.Get(ViewState); /* seed token ở GET: bấm đúp dùng chung token */ Bind(); } }
+        { AuthHelper.RequireRole(Roles.Customer, Roles.Technician, Roles.Admin); if (!IsPostBack) { RequestToken.Get(ViewState); /* seed token ở GET: bấm đúp dùng chung token */ Bind(); } }
         protected string FormatTxCode(object idObj, object createdObj)
         {
             return EntityCode.TransactionCode(idObj, createdObj);
@@ -34,7 +34,7 @@ namespace CloudCampus
         // Nạp nhanh mệnh giá sẵn (mô phỏng); whitelist số tiền ở server.
         protected void btnDenom_Command(object sender, CommandEventArgs e)
         {
-            AuthHelper.RequireRole(Roles.Customer);
+            AuthHelper.RequireRole(Roles.Customer, Roles.Technician, Roles.Admin);
             long amount;
             var allowed = new long[] { 50000, 100000, 200000, 500000, 1000000 };
             if (long.TryParse(Convert.ToString(e.CommandArgument).Trim(), NumberStyles.None, CultureInfo.InvariantCulture, out amount)
@@ -63,7 +63,7 @@ namespace CloudCampus
         }
         protected void btnDeposit_Click(object sender, EventArgs e)
         {
-            AuthHelper.RequireRole(Roles.Customer);
+            AuthHelper.RequireRole(Roles.Customer, Roles.Technician, Roles.Admin);
             string raw = txtAmount.Text.Trim();
             long amount;
             if (!long.TryParse(raw, NumberStyles.None, CultureInfo.InvariantCulture, out amount)
