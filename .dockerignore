@@ -12,3 +12,5 @@ docker-compose.yml
 Dockerfile
 Uploads/*
 !Uploads/.gitkeep
+Database
+.env.example

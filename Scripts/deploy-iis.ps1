@@ -2,16 +2,27 @@
 .SYNOPSIS
     Script triển khai CloudCampus lên Windows Server IIS một chạm.
 .DESCRIPTION
-    1. Chạy Database\CloudCampus.sql (idempotent) lên SQL Server.
-    2. Biên dịch kiểm chứng bằng aspnet_compiler.exe.
-    3. Copy mã nguồn vào thư mục IIS (mặc định C:\inetpub\CloudCampus).
-    4. Tạo Application Pool (.NET CLR v4.0) và IIS Website, kiểm tra HTTP 200.
+    1. Biên dịch kiểm chứng bằng aspnet_compiler.exe.
+    2. Chạy Database\CloudCampus.sql (idempotent) lên SQL Server và
+       assert bảng đối chiếu cuối script đủ 16 dòng OK.
+    3. Copy mã nguồn vào thư mục IIS (mặc định C:\inetpub\CloudCampus),
+       cập nhật Web.config đích: connection string theo -SqlServer /
+       -SqlDatabase (Integrated Security, hoặc SQL authentication nếu
+       truyền -SqlUser/-SqlPassword) và compilation debug="false".
+    4. Tạo Application Pool (.NET CLR v4.0) + IIS Website, cấp quyền SQL
+       cho AppPool identity (IIS APPPOOL\<SiteName>) khi dùng Integrated
+       Security, rồi kiểm tra Status.aspx trả HTTP 200.
 .EXAMPLE
     .\Scripts\deploy-iis.ps1 -SqlServer ".\SQLEXPRESS" -SiteName "CloudCampus" -Port 8080
+.EXAMPLE
+    .\Scripts\deploy-iis.ps1 -SqlServer "db01,1433" -SqlUser "cloudcampus_app" -SqlPassword "<mat-khau>"
 #>
 [CmdletBinding()]
 param(
     [string]$SqlServer = ".\SQLEXPRESS",
+    [string]$SqlDatabase = "CloudCampus",
+    [string]$SqlUser = "",
+    [string]$SqlPassword = "",
     [string]$SiteName = "CloudCampus",
     [int]$Port = 8080,
     [string]$TargetPath = "C:\inetpub\CloudCampus"
@@ -20,24 +31,63 @@ param(
 $ErrorActionPreference = "Stop"
 $RepoRoot = Resolve-Path (Join-Path $PSScriptRoot "..")
 
-Write-Host "=== [1/4] Biên dịch kiểm chứng ASP.NET Web Forms ===" -ForegroundColor Cyan
+function Invoke-SqlCmdChecked {
+    param([string[]]$Arguments, [string]$What)
+    $output = & sqlcmd @Arguments 2>&1 | Out-String
+    if ($LASTEXITCODE -ne 0) {
+        Write-Host $output
+        throw "$What thất bại (sqlcmd exit $LASTEXITCODE)."
+    }
+    return $output
+}
+
+# Tham số xác thực cho sqlcmd: SQL auth nếu có -SqlUser, ngược lại Windows auth.
+$sqlAuthArgs = @("-E")
+if ($SqlUser) {
+    if (-not $SqlPassword) { throw "Đã truyền -SqlUser nhưng thiếu -SqlPassword." }
+    $sqlAuthArgs = @("-U", $SqlUser, "-P", $SqlPassword)
+}
+
+Write-Host "=== [1/5] Biên dịch kiểm chứng ASP.NET Web Forms ===" -ForegroundColor Cyan
 $compiler = "C:\Windows\Microsoft.NET\Framework64\v4.0.30319\aspnet_compiler.exe"
 & $compiler -v / -p $RepoRoot
 if ($LASTEXITCODE -ne 0) { throw "Biên dịch thất bại (exit $LASTEXITCODE)." }
 
-Write-Host "=== [2/4] Khởi tạo / Nâng cấp Database (Idempotent) ===" -ForegroundColor Cyan
+Write-Host "=== [2/5] Khởi tạo / Nâng cấp Database (Idempotent) ===" -ForegroundColor Cyan
 $sqlFile = Join-Path $RepoRoot "Database\CloudCampus.sql"
-sqlcmd -S $SqlServer -E -i $sqlFile -b
-if ($LASTEXITCODE -ne 0) { throw "Chạy CloudCampus.sql thất bại." }
+$sqlOutput = Invoke-SqlCmdChecked -What "Chạy CloudCampus.sql" -Arguments (@("-S", $SqlServer) + $sqlAuthArgs + @("-i", $sqlFile, "-b", "-W"))
+$okCount = [regex]::Matches($sqlOutput, "(?m)^\s*\w+\s+OK\s*$").Count
+if ($sqlOutput -match "THIẾU" -or $okCount -ne 16) {
+    Write-Host $sqlOutput
+    throw "Đối chiếu database không đạt: $okCount/16 dòng OK (cần đúng 16, không dòng THIẾU)."
+}
+Write-Host "Database OK: 16/16 bảng."
 
-Write-Host "=== [3/4] Đồng bộ mã nguồn tới $TargetPath ===" -ForegroundColor Cyan
+Write-Host "=== [3/5] Đồng bộ mã nguồn tới $TargetPath ===" -ForegroundColor Cyan
 New-Item -ItemType Directory -Path $TargetPath -Force | Out-Null
-robocopy $RepoRoot $TargetPath /MIR /XD .git .github .vs docs /XF *.log .env | Out-Null
+robocopy $RepoRoot $TargetPath /MIR /XD .git .github .vs docs Database /XF *.log .env .env.example Dockerfile docker-compose.yml README.md | Out-Null
 if ($LASTEXITCODE -ge 8) { throw "Robocopy thất bại (exit $LASTEXITCODE)." }
 New-Item -ItemType Directory -Path (Join-Path $TargetPath "Uploads") -Force | Out-Null
 icacls (Join-Path $TargetPath "Uploads") /grant "IIS_IUSRS:(OI)(CI)M" /T | Out-Null
 
-Write-Host "=== [4/4] Cấu hình IIS Website ($SiteName : $Port) ===" -ForegroundColor Cyan
+# Cập nhật Web.config ĐÍCH (không sửa Web.config trong repo/dev):
+# connection string theo -SqlServer và tắt debug cho production.
+$targetWebConfig = Join-Path $TargetPath "Web.config"
+[xml]$webConfig = Get-Content $targetWebConfig -Raw
+if ($SqlUser) {
+    $connectionString = "Data Source=$SqlServer;Initial Catalog=$SqlDatabase;User ID=$SqlUser;Password=$SqlPassword;TrustServerCertificate=True"
+} else {
+    $connectionString = "Data Source=$SqlServer;Initial Catalog=$SqlDatabase;Integrated Security=True;TrustServerCertificate=True"
+}
+$addNode = $webConfig.configuration.connectionStrings.add | Where-Object { $_.name -eq "CloudCampusDb" }
+if (-not $addNode) { throw "Web.config đích thiếu connectionStrings/CloudCampusDb." }
+$addNode.connectionString = $connectionString
+$compilationNode = $webConfig.configuration.'system.web'.compilation
+if ($compilationNode) { $compilationNode.debug = "false" }
+$webConfig.Save($targetWebConfig)
+Write-Host "Đã cập nhật Web.config đích: Data Source=$SqlServer; Initial Catalog=$SqlDatabase; debug=false."
+
+Write-Host "=== [4/5] Cấu hình IIS Website ($SiteName : $Port) ===" -ForegroundColor Cyan
 Import-Module WebAdministration
 if (!(Test-Path "IIS:\AppPools\$SiteName")) {
     New-WebAppPool -Name $SiteName | Out-Null
@@ -51,7 +101,44 @@ if (!(Test-Path "IIS:\Sites\$SiteName")) {
     Set-ItemProperty "IIS:\Sites\$SiteName" -Name applicationPool -Value $SiteName
 }
 
+# Cấp quyền SQL cho AppPool identity khi dùng Integrated Security.
+# Identity mặc định của AppPool là "IIS APPPOOL\<SiteName>"; tài khoản chạy
+# script cần quyền sysadmin/securityadmin trên SQL Server để tạo login.
+if (-not $SqlUser) {
+    $appPoolIdentity = "IIS APPPOOL\$SiteName"
+    $grantSql = @"
+IF NOT EXISTS (SELECT 1 FROM sys.server_principals WHERE name = N'$appPoolIdentity')
+    CREATE LOGIN [$appPoolIdentity] FROM WINDOWS;
+USE [$SqlDatabase];
+IF NOT EXISTS (SELECT 1 FROM sys.database_principals WHERE name = N'$appPoolIdentity')
+    CREATE USER [$appPoolIdentity] FOR LOGIN [$appPoolIdentity];
+ALTER ROLE db_datareader ADD MEMBER [$appPoolIdentity];
+ALTER ROLE db_datawriter ADD MEMBER [$appPoolIdentity];
+"@
+    $grantFile = Join-Path $env:TEMP "cloudcampus-grant-apppool.sql"
+    Set-Content -Path $grantFile -Value $grantSql -Encoding UTF8
+    try {
+        Invoke-SqlCmdChecked -What "Cấp quyền SQL cho $appPoolIdentity" -Arguments (@("-S", $SqlServer) + $sqlAuthArgs + @("-b", "-i", $grantFile)) | Out-Null
+        Write-Host "Đã cấp quyền db_datareader/db_datawriter cho $appPoolIdentity trên $SqlDatabase."
+    } finally {
+        Remove-Item $grantFile -Force -ErrorAction SilentlyContinue
+    }
+}
+
+Write-Host "=== [5/5] Kiểm tra Status.aspx ===" -ForegroundColor Cyan
 Start-Website -Name $SiteName
-Start-Sleep -Seconds 2
-$res = Invoke-WebRequest -Uri "http://localhost:$Port/Status.aspx" -UseBasicParsing -TimeoutSec 15
-Write-Host "Triển khai thành công! http://localhost:$Port/ (HTTP $($res.StatusCode))" -ForegroundColor Green
+$statusUrl = "http://localhost:$Port/Status.aspx"
+$res = $null
+for ($attempt = 1; $attempt -le 6; $attempt++) {
+    try {
+        $res = Invoke-WebRequest -Uri $statusUrl -UseBasicParsing -TimeoutSec 15
+        if ($res.StatusCode -eq 200) { break }
+    } catch {
+        if ($attempt -eq 6) { throw "Kiểm tra $statusUrl thất bại sau 6 lần thử: $($_.Exception.Message)" }
+        Start-Sleep -Seconds 2
+    }
+}
+if (-not $res -or $res.StatusCode -ne 200) {
+    throw "Status.aspx không trả HTTP 200 (nhận: $($res.StatusCode))."
+}
+Write-Host "Triển khai thành công! http://localhost:$Port/ (Status.aspx HTTP $($res.StatusCode))" -ForegroundColor Green

@@ -14,6 +14,10 @@ RUN Remove-Item -Recurse -Force C:\inetpub\wwwroot\*
 # Sao chép toàn bộ mã nguồn Web Site Project
 COPY . C:\inetpub\wwwroot\
 
+# Image production: tắt debug trong Web.config của image (repo giữ
+# debug="true" cho dev/IIS Express, không đổi hành vi dev).
+RUN (Get-Content C:\inetpub\wwwroot\Web.config -Raw) -replace 'debug="true"', 'debug="false"' | Set-Content C:\inetpub\wwwroot\Web.config -Encoding UTF8
+
 # Đảm bảo thư mục Uploads tồn tại và IIS_IUSRS có quyền ghi ảnh hỗ trợ
 RUN if (!(Test-Path C:\inetpub\wwwroot\Uploads)) { New-Item -ItemType Directory -Path C:\inetpub\wwwroot\Uploads | Out-Null }; `
     icacls C:\inetpub\wwwroot\Uploads /grant "IIS_IUSRS:(OI)(CI)M" /T | Out-Null
