@@ -76,11 +76,11 @@ Write-Host "=== [2/5] Khởi tạo / Nâng cấp Database (Idempotent) ===" -For
 $sqlFile = Join-Path $RepoRoot "Database\CloudCampus.sql"
 $sqlOutput = Invoke-SqlCmdChecked -What "Chạy CloudCampus.sql" -SqlAuthPassword $SqlPassword -Arguments (@("-S", $SqlServer) + $sqlAuthArgs + @("-f", "65001", "-i", $sqlFile, "-b", "-W"))
 $okCount = [regex]::Matches($sqlOutput, "(?m)^\s*\w+\s+OK\s*$").Count
-if ($sqlOutput -match "THIẾU" -or $okCount -ne 18) {
+if ($sqlOutput -match "THIẾU" -or $okCount -ne 21) {
     Write-Host $sqlOutput
-    throw "Đối chiếu database không đạt: $okCount/18 dòng OK (cần đúng 18, không dòng THIẾU)."
+    throw "Đối chiếu database không đạt: $okCount/21 dòng OK (cần đúng 21, không dòng THIẾU)."
 }
-Write-Host "Database OK: 18/18 bảng."
+Write-Host "Database OK: 21/21 bảng."
 
 Write-Host "=== [3/5] Đồng bộ mã nguồn tới $TargetPath ===" -ForegroundColor Cyan
 New-Item -ItemType Directory -Path $TargetPath -Force | Out-Null

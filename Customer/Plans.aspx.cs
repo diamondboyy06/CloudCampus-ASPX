@@ -152,7 +152,7 @@ namespace CloudCampus
 
             if (e.CommandName == "AddToCart")
             {
-                AuthHelper.RequireRole(Roles.Customer);
+                AuthHelper.RequireRole(Roles.Customer, Roles.Technician, Roles.Admin);
                 var dt = DataAccess.Query(
                     "SELECT PlanId, Name, Category, BillingCycle, PricePerMonth, SalePercent FROM Plans WHERE PlanId=@pid AND IsActive=1 AND PlanStatus='Active'",
                     DataAccess.Param("@pid", planId));
@@ -187,7 +187,7 @@ namespace CloudCampus
                 return;
             }
 
-            AuthHelper.RequireRole(Roles.Customer);
+            AuthHelper.RequireRole(Roles.Customer, Roles.Technician, Roles.Admin);
             if (e.CommandName != "Rent") return;
             var error = ProvisioningService.RentMachine(AuthHelper.CurrentUserId.Value,
                 planId, months, "Ubuntu 22.04", coupon,

@@ -26,7 +26,7 @@ namespace CloudCampus
         {
             // Chỉ Customer; truy vấn trong Bind() luôn kèm UserId nên sửa id trên URL
             // cũng không xem/thao tác được máy của người khác (chống IDOR).
-            AuthHelper.RequireRole(Roles.Customer);
+            AuthHelper.RequireRole(Roles.Customer, Roles.Technician, Roles.Admin);
             if (!IsPostBack) { RequestToken.Get(ViewState); /* seed token ở GET: bấm đúp dùng chung token */ Bind(); }
         }
 

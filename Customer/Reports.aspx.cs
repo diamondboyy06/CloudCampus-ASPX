@@ -21,7 +21,7 @@ namespace CloudCampus
 
         protected void Page_Load(object sender, EventArgs e)
         {
-            AuthHelper.RequireRole(Roles.Customer);
+            AuthHelper.RequireRole(Roles.Customer, Roles.Technician, Roles.Admin);
             if (!IsPostBack)
             {
                 // Mặc định 30 ngày gần nhất: hôm nay-29 đến hôm nay.
@@ -34,14 +34,14 @@ namespace CloudCampus
 
         protected void btnView_Click(object sender, EventArgs e)
         {
-            AuthHelper.RequireRole(Roles.Customer);
+            AuthHelper.RequireRole(Roles.Customer, Roles.Technician, Roles.Admin);
             LoadReport();
         }
 
         protected void btnExportCsv_Click(object sender, EventArgs e)
         {
             // Kiểm tra quyền lại ngay trước khi xuất, không chỉ dựa vào Page_Load.
-            AuthHelper.RequireRole(Roles.Customer);
+            AuthHelper.RequireRole(Roles.Customer, Roles.Technician, Roles.Admin);
 
             DateTime from, to, toExclusive;
             string error;

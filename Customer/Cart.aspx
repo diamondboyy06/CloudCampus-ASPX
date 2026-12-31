@@ -4,7 +4,7 @@
 <div class="page-head-row">
     <div class="page-head">
         <h2>Giỏ hàng của tôi</h2>
-        <p>Xem lại các gói VPS, GPU, lưu trữ hoặc API đã chọn trước khi thanh toán trừ vào ví sinh viên.</p>
+        <p>Xem lại các gói VPS, GPU, lưu trữ hoặc API đã chọn trước khi thanh toán qua ví nội bộ, chuyển khoản hoặc cổng VNPay mô phỏng.</p>
     </div>
     <div class="page-actions">
         <a class="btn secondary btn-sm" href="Plans.aspx">← Tiếp tục chọn gói</a>
@@ -73,7 +73,9 @@
         <div class="cart-sum-actions">
             <asp:Button ID="btnClear" runat="server" Text="Xóa toàn bộ giỏ" CssClass="btn secondary" OnClick="btnClear_Click"
                 OnClientClick="return confirm('Xóa toàn bộ sản phẩm khỏi giỏ hàng?');" />
-            <asp:Button ID="btnCheckout" runat="server" Text="Thanh toán tất cả (trừ ví)" CssClass="btn" OnClick="btnCheckout_Click" />
+            <a class="btn secondary" href="Orders.aspx">Đơn hàng của tôi</a>
+            <asp:Button ID="btnCheckout" runat="server" Text="Thanh toán nhanh (trừ ví ngay)" CssClass="btn secondary" OnClick="btnCheckout_Click" />
+            <a class="btn" href="Checkout.aspx">Tiến hành thanh toán (chọn PT &amp; chờ duyệt) →</a>
         </div>
     </div>
 </asp:Panel>

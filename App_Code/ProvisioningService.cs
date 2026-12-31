@@ -768,6 +768,16 @@ namespace CloudCampus
                         }
                         AuditTx(conn, tx, userId, "CancelMachine",
                             "VmId=" + vmId + " Refund=" + refund);
+                        Exec(conn, tx,
+                            "IF OBJECT_ID('dbo.RefundRequests','U') IS NOT NULL " +
+                            "UPDATE RefundRequests SET Status='Cancelled', ReviewNote=ISNULL(ReviewNote, N'Tự đóng do máy ảo đã được hủy trực tiếp'), ReviewedAt=GETDATE() " +
+                            "WHERE VmId=@vm AND Status='Pending';",
+                            DataAccess.Param("@vm", vmId));
+                        Exec(conn, tx,
+                            "IF OBJECT_ID('dbo.OrderItems','U') IS NOT NULL " +
+                            "UPDATE OrderItems SET ItemStatus='Refunded' " +
+                            "WHERE ProvisionedVmId=@vm AND ItemStatus IN ('Provisioned','RefundRequested');",
+                            DataAccess.Param("@vm", vmId));
                         tx.Commit();
                         return null;
                     }

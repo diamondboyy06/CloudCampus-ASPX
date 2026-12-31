@@ -22,21 +22,24 @@ namespace CloudCampus
 
         private DataTable QueryRevenue(string period)
         {
+            string unionSrc =
+                "(SELECT CreatedAt AS dt, CASE WHEN Type<>'Refund' THEN 1 ELSE 0 END AS ord, -Amount AS rev " +
+                " FROM Transactions WHERE Type IN ('Rent','Renew','DockerGpu','Refund') " +
+                " UNION ALL " +
+                " SELECT ISNULL(ReviewedAt, CreatedAt) AS dt, 1 AS ord, TotalAmount AS rev " +
+                " FROM Orders WHERE Status='Approved') x";
+
             if (period == "year")
             {
                 return DataAccess.Query(
-                    "SELECT CAST(YEAR(CreatedAt) AS VARCHAR(4)) AS Period, " +
-                    "SUM(CASE WHEN Type<>'Refund' THEN 1 ELSE 0 END) AS Orders, " +
-                    "ISNULL(-SUM(Amount),0) AS Revenue " +
-                    "FROM Transactions WHERE Type IN ('Rent','Renew','DockerGpu','Refund') " +
-                    "GROUP BY YEAR(CreatedAt) ORDER BY YEAR(CreatedAt) ASC");
+                    "SELECT CAST(YEAR(dt) AS VARCHAR(4)) AS Period, " +
+                    "SUM(ord) AS Orders, ISNULL(SUM(rev),0) AS Revenue " +
+                    "FROM " + unionSrc + " GROUP BY YEAR(dt) ORDER BY YEAR(dt) ASC");
             }
             return DataAccess.Query(
-                "SELECT CAST(YEAR(CreatedAt) AS VARCHAR(4)) + '-' + RIGHT('0' + CAST(MONTH(CreatedAt) AS VARCHAR(2)), 2) AS Period, " +
-                "SUM(CASE WHEN Type<>'Refund' THEN 1 ELSE 0 END) AS Orders, " +
-                "ISNULL(-SUM(Amount),0) AS Revenue " +
-                "FROM Transactions WHERE Type IN ('Rent','Renew','DockerGpu','Refund') " +
-                "GROUP BY YEAR(CreatedAt), MONTH(CreatedAt) ORDER BY YEAR(CreatedAt) ASC, MONTH(CreatedAt) ASC");
+                "SELECT CAST(YEAR(dt) AS VARCHAR(4)) + '-' + RIGHT('0' + CAST(MONTH(dt) AS VARCHAR(2)), 2) AS Period, " +
+                "SUM(ord) AS Orders, ISNULL(SUM(rev),0) AS Revenue " +
+                "FROM " + unionSrc + " GROUP BY YEAR(dt), MONTH(dt) ORDER BY YEAR(dt) ASC, MONTH(dt) ASC");
         }
 
         private void Bind()

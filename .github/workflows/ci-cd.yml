@@ -40,13 +40,13 @@ jobs:
         shell: pwsh
         run: |
           sqllocaldb start MSSQLLocalDB
-          Write-Host "=== Lần chạy 1: Tạo DB + 18 bảng + dữ liệu mẫu ==="
+          Write-Host "=== Lần chạy 1: Tạo DB + 21 bảng + dữ liệu mẫu ==="
           $out1 = sqlcmd -S "(localdb)\MSSQLLocalDB" -E -f 65001 -i "Database\CloudCampus.sql" -b -W 2>&1 | Out-String
           Write-Host $out1
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $ok1 = [regex]::Matches($out1, "(?m)^\s*\w+\s+OK\s*$").Count
-          if ($out1 -match "THIẾU" -or $ok1 -ne 18) {
-            Write-Error "Lần chạy 1 đối chiếu DB không đạt: $ok1/18 bảng OK (cần đúng 18, không dòng THIẾU)."
+          if ($out1 -match "THIẾU" -or $ok1 -ne 21) {
+            Write-Error "Lần chạy 1 đối chiếu DB không đạt: $ok1/21 bảng OK (cần đúng 21, không dòng THIẾU)."
             exit 1
           }
 
@@ -55,8 +55,8 @@ jobs:
           Write-Host $out2
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $ok2 = [regex]::Matches($out2, "(?m)^\s*\w+\s+OK\s*$").Count
-          if ($out2 -match "THIẾU" -or $ok2 -ne 18) {
-            Write-Error "Lần chạy 2 đối chiếu DB không đạt: $ok2/18 bảng OK (cần đúng 18, không dòng THIẾU)."
+          if ($out2 -match "THIẾU" -or $ok2 -ne 21) {
+            Write-Error "Lần chạy 2 đối chiếu DB không đạt: $ok2/21 dòng OK (cần đúng 21, không dòng THIẾU)."
             exit 1
           }
           Write-Host "SQL Server idempotent check PASSED (18/18 bảng OK)."

@@ -30,11 +30,14 @@ namespace CloudCampus
             {
                 case "revenue":
                     // Doanh thu ròng: thuê/gia hạn/Docker GPU trừ hoàn tiền. Dùng YEAR/MONTH thay vì CLR FORMAT().
-                    sql = "SELECT CAST(YEAR(CreatedAt) AS VARCHAR(4)) + '-' + RIGHT('0' + CAST(MONTH(CreatedAt) AS VARCHAR(2)), 2) AS Month, " +
-                          "SUM(CASE WHEN Type<>'Refund' THEN 1 ELSE 0 END) AS Orders, " +
-                          "ISNULL(-SUM(Amount),0) AS Revenue FROM Transactions " +
-                          "WHERE Type IN ('Rent','Renew','DockerGpu','Refund') " +
-                          "GROUP BY YEAR(CreatedAt), MONTH(CreatedAt) ORDER BY YEAR(CreatedAt) DESC, MONTH(CreatedAt) DESC";
+                    sql = "SELECT CAST(YEAR(dt) AS VARCHAR(4)) + '-' + RIGHT('0' + CAST(MONTH(dt) AS VARCHAR(2)), 2) AS Month, " +
+                          "SUM(ord) AS Orders, ISNULL(SUM(rev),0) AS Revenue FROM (" +
+                          "SELECT CreatedAt AS dt, CASE WHEN Type<>'Refund' THEN 1 ELSE 0 END AS ord, -Amount AS rev " +
+                          "FROM Transactions WHERE Type IN ('Rent','Renew','DockerGpu','Refund') " +
+                          "UNION ALL " +
+                          "SELECT ISNULL(ReviewedAt, CreatedAt) AS dt, 1 AS ord, TotalAmount AS rev " +
+                          "FROM Orders WHERE Status='Approved') x " +
+                          "GROUP BY YEAR(dt), MONTH(dt) ORDER BY YEAR(dt) DESC, MONTH(dt) DESC";
                     filePrefix = "cloudcampus-revenue";
                     break;
                 case "transactions":
