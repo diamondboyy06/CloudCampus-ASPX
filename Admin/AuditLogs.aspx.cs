@@ -22,6 +22,15 @@ namespace CloudCampus
             Bind();
         }
 
+        private static string EscapeLike(string value)
+        {
+            return value
+                .Replace("\\", "\\\\")
+                .Replace("%", "\\%")
+                .Replace("_", "\\_")
+                .Replace("[", "\\[");
+        }
+
         private System.Data.DataTable QueryLogs(out string action, out string email, out string ip)
         {
             var where = new List<string>();
@@ -30,20 +39,20 @@ namespace CloudCampus
             action = txtAction.Text.Trim();
             if (action.Length > 0)
             {
-                where.Add("a.Action LIKE '%' + @action + '%'");
-                parameters.Add(DataAccess.Param("@action", action));
+                where.Add("a.Action LIKE '%' + @action + '%' ESCAPE '\\'");
+                parameters.Add(DataAccess.Param("@action", EscapeLike(action)));
             }
             email = txtUserEmail.Text.Trim();
             if (email.Length > 0)
             {
-                where.Add("u.Email LIKE '%' + @email + '%'");
-                parameters.Add(DataAccess.Param("@email", email));
+                where.Add("u.Email LIKE '%' + @email + '%' ESCAPE '\\'");
+                parameters.Add(DataAccess.Param("@email", EscapeLike(email)));
             }
             ip = txtIp.Text.Trim();
             if (ip.Length > 0)
             {
-                where.Add("a.IpAddress LIKE @ip + '%'");
-                parameters.Add(DataAccess.Param("@ip", ip));
+                where.Add("a.IpAddress LIKE @ip + '%' ESCAPE '\\'");
+                parameters.Add(DataAccess.Param("@ip", EscapeLike(ip)));
             }
 
             string sql =

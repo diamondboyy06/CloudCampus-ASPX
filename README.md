@@ -89,7 +89,7 @@ CloudCampus-ASPX/
 │   ├── CartService.cs           Giỏ hàng theo Session (giá & coupon kiểm chứng lại khi checkout)
 │   ├── ChatAssignmentService.cs Phân công chat hỗ trợ: Weighted Least-Load + Online + Round-Robin
 │   ├── CsvExport.cs             Xuất CSV UTF-8 BOM + chống CSV Injection
-│   ├── DataAccess.cs            Truy cập SQL Server, 100% SqlParameter
+│   ├── DataAccess.cs            Truy cập SQL Server, 100% SqlParameter (ưu tiên CLOUDCAMPUS_DB_CONNECTION)
 │   ├── EntityCode.cs            Mã định danh chuẩn mod-97 (KH, GOI, ND, KM, TK, VM, DH, GD)
 │   ├── PasswordHasher.cs        PBKDF2-SHA256 (100.000 vòng) + salt + so sánh hằng thời gian
 │   ├── PlanPricing.cs           Kiểm tra slot Node còn trống, tính giá kỳ dài & Sale (%)
@@ -114,11 +114,12 @@ CloudCampus-ASPX/
 ├── Scripts/
 │   ├── cloudcampus-ui.js        Sidebar thu gọn, lọc theo cột, xuất CSV & in báo cáo
 │   ├── TaoHashMatKhau.ps1       Sinh hash PBKDF2 đổi mật khẩu
-│   └── deploy-iis.ps1           Hỗ trợ triển khai IIS
-├── docs/                        Báo cáo, kịch bản 10.000 user, quy trình chuẩn học phần, slide
+│   └── deploy-iis.ps1           Triển khai IIS 1 chạm (SQL, Web.config đích, quyền AppPool, kiểm tra Status.aspx)
+├── docs/                        deploy-guide.md, báo cáo, kịch bản 10.000 user, quy trình chuẩn học phần, slide
+├── .github/workflows/ci-cd.yml  CI biên dịch, kiểm tra SQL idempotent, đóng gói release/submission zip
 ├── Default.aspx, Status.aspx, Compare.aspx, Guide.aspx, Help.aspx, Error.aspx
-├── Site.Master + Web.config
-└── Dockerfile + docker-compose.yml (Windows IIS container)
+├── Site.Master + Web.config     Chuỗi kết nối CloudCampusDb (dev; production ghi đè bằng CLOUDCAMPUS_DB_CONNECTION)
+└── Dockerfile + docker-compose.yml + .env.example (Windows IIS container)
 ```
 
 </details>
@@ -138,6 +139,16 @@ CloudCampus-ASPX/
   ```
   Ưu tiên **Technician** đang online có điểm tải thấp nhất; nếu hòa điểm thì chọn người được phân công lâu nhất (*Round-Robin tie-break*), fallback sang Admin nếu chưa có KTV khả dụng.
 - **Soft-Delete & Mã định danh chuẩn hóa:** Toàn bộ hệ thống chỉ cập nhật trạng thái (`IsActive` / `PlanStatus`), **không xóa cứng** dữ liệu lịch sử. Mã nghiệp vụ (`KH-`, `GOI-`, `ND-`, `KM-`, `TK-`, `VM-`, `DH-`, `GD-`) kèm checksum `mod-97` chống gõ nhầm.
+
+---
+
+## 🐳 Triển khai (Docker / IIS / CI)
+
+Chi tiết đầy đủ: [`docs/deploy-guide.md`](docs/deploy-guide.md). Tóm tắt:
+
+- **Docker (Windows Containers):** sao chép [`.env.example`](.env.example) thành `.env`, điền `CLOUDCAMPUS_DB_CONNECTION` bằng SQL authentication trỏ `host.docker.internal,1433` (container không dùng Integrated Security của host; `DataAccess` ưu tiên biến môi trường này hơn `Web.config`), rồi chạy `docker compose up -d --build`.
+- **IIS:** chạy PowerShell Administrator `.\Scripts\deploy-iis.ps1 -SqlServer ".\SQLEXPRESS" -Port 8080` — script chạy SQL + kiểm tra kết quả `OK`, cập nhật `Web.config` đích theo `-SqlServer`, cấp quyền SQL cho AppPool identity, đặt `debug="false"` ở bản deploy và kiểm tra `Status.aspx` HTTP 200.
+- **CI:** GitHub Actions biên dịch ASP.NET, chạy `CloudCampus.sql` hai lần trên LocalDB để kiểm tra tính idempotent, đóng gói `CloudCampus-release.zip` (deploy trực tiếp, không kèm Database/Docker/compose/README/.env.example) và `CloudCampus-submission.zip` (nộp bài: source + SQL + báo cáo/slide).
 
 ---
 

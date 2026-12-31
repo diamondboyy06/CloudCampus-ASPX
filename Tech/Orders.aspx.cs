@@ -24,6 +24,15 @@ namespace CloudCampus
 
         protected void btnFilter_Click(object sender, EventArgs e) { Bind(); }
 
+        private static string EscapeLike(string value)
+        {
+            return value
+                .Replace("\\", "\\\\")
+                .Replace("%", "\\%")
+                .Replace("_", "\\_")
+                .Replace("[", "\\[");
+        }
+
         private void Bind()
         {
             var where = new List<string>();
@@ -56,8 +65,8 @@ namespace CloudCampus
                 }
                 else
                 {
-                    where.Add("(u.Email LIKE '%' + @kw + '%' OR u.FullName LIKE '%' + @kw + '%' OR p.Name LIKE '%' + @kw + '%')");
-                    parms.Add(DataAccess.Param("@kw", kw));
+                    where.Add("(u.Email LIKE '%' + @kw + '%' ESCAPE '\\' OR u.FullName LIKE '%' + @kw + '%' ESCAPE '\\' OR p.Name LIKE '%' + @kw + '%' ESCAPE '\\')");
+                    parms.Add(DataAccess.Param("@kw", EscapeLike(kw)));
                 }
             }
 
@@ -90,23 +99,55 @@ namespace CloudCampus
             var parts = Convert.ToString(e.CommandArgument).Split('|');
             if (parts.Length < 3) return;
             int ownerId, vmId, invId;
-            if (!int.TryParse(parts[0], out ownerId) || !int.TryParse(parts[1], out vmId) || !int.TryParse(parts[2], out invId))
+            if (!int.TryParse(parts[0], out ownerId) || !int.TryParse(parts[1], out vmId) || !int.TryParse(parts[2], out invId) ||
+                ownerId <= 0 || vmId <= 0 || invId <= 0)
             {
                 ShowMsg("Thông tin đơn hàng không hợp lệ.", false);
                 return;
             }
 
+            // Xác thực phía server: hóa đơn phải tồn tại, thuộc đúng khách hàng/máy ảo và đang ở trạng thái Paid.
+            var invDt = DataAccess.Query(
+                "SELECT UserId, VmId, Status FROM Invoices WHERE InvoiceId=@invId",
+                DataAccess.Param("@invId", invId));
+            if (invDt.Rows.Count == 0 ||
+                invDt.Rows[0]["VmId"] == DBNull.Value ||
+                Convert.ToInt32(invDt.Rows[0]["UserId"]) != ownerId ||
+                Convert.ToInt32(invDt.Rows[0]["VmId"]) != vmId ||
+                !string.Equals(Convert.ToString(invDt.Rows[0]["Status"]), "Paid", StringComparison.OrdinalIgnoreCase))
+            {
+                ShowMsg("Hóa đơn không hợp lệ, không khớp chủ sở hữu/máy ảo hoặc không ở trạng thái Paid.", false);
+                Bind();
+                return;
+            }
+
+            var prevTxObj = DataAccess.Scalar(
+                "SELECT ISNULL(MAX(TransactionId), 0) FROM Transactions WHERE UserId=@uid AND Type='Refund'",
+                DataAccess.Param("@uid", ownerId));
+            int prevTxId = prevTxObj == null || prevTxObj == DBNull.Value ? 0 : Convert.ToInt32(prevTxObj);
+
             // Sử dụng đúng transaction nguyên tử CancelMachine để hoàn tiền đúng phần chưa dùng và trả tài nguyên node.
             string err = ProvisioningService.CancelMachine(ownerId, vmId);
             if (err != null)
             {
+                AuditLog.Write("TechRefundFailed",
+                    "Actor=" + AuthHelper.CurrentUserId.Value + "; InvoiceId=" + invId + "; VmId=" + vmId + "; Owner=" + ownerId + "; Err=" + err);
                 ShowMsg("Không xử lý được hoàn tiền: " + err, false);
             }
             else
             {
+                var refundObj = DataAccess.Scalar(
+                    "SELECT TOP 1 Amount FROM Transactions " +
+                    "WHERE UserId=@uid AND Type='Refund' AND TransactionId>@prevTxId " +
+                    "AND Note LIKE @prefix ESCAPE '\\' ORDER BY TransactionId DESC",
+                    DataAccess.Param("@uid", ownerId),
+                    DataAccess.Param("@prevTxId", prevTxId),
+                    DataAccess.Param("@prefix", EscapeLike("Hoàn tiền hủy máy #" + vmId + " (") + "%"));
+                decimal actualRefund = refundObj == null || refundObj == DBNull.Value ? 0m : Convert.ToDecimal(refundObj);
                 AuditLog.Write("TechRefund",
-                    "Actor=" + AuthHelper.CurrentUserId.Value + "; InvoiceId=" + invId + "; VmId=" + vmId + "; Owner=" + ownerId);
-                ShowMsg("Đã xử lý trả hàng & hoàn tiền phần chưa dùng cho đơn #" + invId + " (VM #" + vmId + ").", true);
+                    "Actor=" + AuthHelper.CurrentUserId.Value + "; InvoiceId=" + invId + "; VmId=" + vmId +
+                    "; Owner=" + ownerId + "; Refund=" + actualRefund.ToString("0"));
+                ShowMsg("Đã hủy VM #" + vmId + " (đơn #" + invId + "), hoàn " + actualRefund.ToString("N0") + " đ vào ví khách hàng.", true);
             }
             Bind();
         }

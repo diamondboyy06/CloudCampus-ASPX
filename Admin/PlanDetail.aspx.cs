@@ -79,9 +79,17 @@ namespace CloudCampus
             return int.TryParse(Convert.ToString(value), out result) && result >= 0;
         }
 
-        private static bool TryNonNegativeDecimal(object value, out decimal result)
+        private static bool TryNonNegativeVnd(object value, out decimal result)
         {
-            return decimal.TryParse(Convert.ToString(value), System.Globalization.NumberStyles.Number, System.Globalization.CultureInfo.InvariantCulture, out result) && result >= 0;
+            result = 0m;
+            long vnd;
+            string s = Convert.ToString(value);
+            if (s == null) return false;
+            s = s.Trim();
+            if (!long.TryParse(s, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out vnd))
+                return false;
+            result = vnd;
+            return true;
         }
 
         private static bool IsValidCategory(string category)
@@ -103,36 +111,136 @@ namespace CloudCampus
             var cycle = PlanPricing.NormalizeCycle(ddlBillingCycle.SelectedValue);
             var desc = txtDescription.Text.Trim();
 
-            if (name.Length == 0 || !IsValidCategory(category) ||
+            if (PlanId <= 0)
+            {
+                ShowMsg("Mã gói dịch vụ không hợp lệ.", false);
+                return;
+            }
+
+            if (name.Length == 0 || name.Length > 100 || desc.Length > 500 || !IsValidCategory(category) ||
                 !TryNonNegativeInt(txtCpuCores.Text, out cpu) ||
                 !TryNonNegativeInt(txtRamGb.Text, out ram) ||
                 !TryNonNegativeInt(txtSsdGb.Text, out ssd) ||
                 !TryNonNegativeInt(txtGpuCount.Text, out gpu) ||
-                !TryNonNegativeDecimal(txtPricePerHour.Text, out priceHour) ||
-                !TryNonNegativeDecimal(txtPricePerMonth.Text, out priceMonth) ||
                 !TrySalePercent(txtSalePercent.Text, out salePct))
             {
-                ShowMsg("Dữ liệu không hợp lệ: kiểm tra tên, giá không âm và Sale từ 0 đến 90%.", false);
+                ShowMsg("Dữ liệu không hợp lệ: tên tối đa 100 ký tự, mô tả tối đa 500 ký tự, cấu hình không âm và Sale từ 0 đến 90%.", false);
+                return;
+            }
+            if (!TryNonNegativeVnd(txtPricePerHour.Text, out priceHour) ||
+                !TryNonNegativeVnd(txtPricePerMonth.Text, out priceMonth))
+            {
+                ShowMsg("Giá phải là số nguyên VND không âm (chỉ nhập chữ số, không dùng dấu chấm/phẩy như 199.000).", false);
+                return;
+            }
+            int dupCount = Convert.ToInt32(DataAccess.Scalar(
+                "SELECT COUNT(*) FROM Plans WHERE Name=@Name AND PlanId<>@id",
+                DataAccess.Param("@Name", name),
+                DataAccess.Param("@id", PlanId)));
+            if (dupCount > 0)
+            {
+                ShowMsg("Tên gói \"" + name + "\" đã tồn tại ở gói khác.", false);
                 return;
             }
 
             string planStatus = PlanPricing.NormalizePlanStatus(ddlPlanStatus.SelectedValue, true);
             bool isActive = planStatus == "Active";
 
-            DataAccess.Execute(
-                "UPDATE Plans SET Name=@Name, Category=@Category, BillingCycle=@Cycle, CpuCores=@CpuCores, RamGb=@RamGb, " +
-                "SsdGb=@SsdGb, GpuCount=@GpuCount, PricePerHour=@PricePerHour, PricePerMonth=@PricePerMonth, " +
-                "SalePercent=@SalePercent, Description=@Description, PlanStatus=@Status, IsActive=@IsActive WHERE PlanId=@id",
-                DataAccess.Param("@Name", name), DataAccess.Param("@Category", category),
-                DataAccess.Param("@Cycle", cycle),
-                DataAccess.Param("@CpuCores", cpu), DataAccess.Param("@RamGb", ram),
-                DataAccess.Param("@SsdGb", ssd), DataAccess.Param("@GpuCount", gpu),
-                DataAccess.Param("@PricePerHour", priceHour), DataAccess.Param("@PricePerMonth", priceMonth),
-                DataAccess.Param("@SalePercent", salePct),
-                DataAccess.Param("@Description", desc.Length == 0 ? (object)DBNull.Value : desc),
-                DataAccess.Param("@Status", planStatus),
-                DataAccess.Param("@IsActive", isActive),
-                DataAccess.Param("@id", PlanId));
+            using (var conn = DataAccess.CreateConnection())
+            {
+                conn.Open();
+                using (var tx = conn.BeginTransaction())
+                {
+                    try
+                    {
+                        int curCpu = 0, curRam = 0, curSsd = 0, curGpu = 0;
+                        string curCycle = null;
+                        bool found = false;
+                        using (var selCmd = new System.Data.SqlClient.SqlCommand(
+                            "SELECT CpuCores, RamGb, SsdGb, GpuCount, BillingCycle FROM Plans WITH (UPDLOCK, HOLDLOCK) WHERE PlanId=@id",
+                            conn, tx))
+                        {
+                            selCmd.Parameters.AddWithValue("@id", PlanId);
+                            using (var rd = selCmd.ExecuteReader())
+                            {
+                                if (rd.Read())
+                                {
+                                    found = true;
+                                    curCpu = Convert.ToInt32(rd["CpuCores"]);
+                                    curRam = Convert.ToInt32(rd["RamGb"]);
+                                    curSsd = Convert.ToInt32(rd["SsdGb"]);
+                                    curGpu = Convert.ToInt32(rd["GpuCount"]);
+                                    curCycle = PlanPricing.NormalizeCycle(rd["BillingCycle"]);
+                                }
+                            }
+                        }
+
+                        if (!found)
+                        {
+                            tx.Rollback();
+                            ShowMsg("Không tìm thấy gói dịch vụ để cập nhật (có thể đã bị xóa).", false);
+                            return;
+                        }
+
+                        bool specOrCycleChanged = curCpu != cpu || curRam != ram || curSsd != ssd || curGpu != gpu ||
+                            !string.Equals(curCycle, cycle, StringComparison.OrdinalIgnoreCase);
+                        if (specOrCycleChanged)
+                        {
+                            int hasActiveVm;
+                            using (var vmCmd = new System.Data.SqlClient.SqlCommand(
+                                "SELECT CASE WHEN EXISTS (SELECT 1 FROM VirtualMachines WITH (UPDLOCK, HOLDLOCK) WHERE PlanId=@id AND Status<>'Cancelled') THEN 1 ELSE 0 END",
+                                conn, tx))
+                            {
+                                vmCmd.Parameters.AddWithValue("@id", PlanId);
+                                hasActiveVm = Convert.ToInt32(vmCmd.ExecuteScalar());
+                            }
+                            if (hasActiveVm == 1)
+                            {
+                                tx.Rollback();
+                                ShowMsg("Gói này đang có máy ảo hoạt động, không thể sửa cấu hình CPU/RAM/SSD/GPU hoặc chu kỳ thanh toán. Vui lòng tạo gói mới.", false);
+                                return;
+                            }
+                        }
+
+                        int rows;
+                        using (var cmd = new System.Data.SqlClient.SqlCommand(
+                            "UPDATE Plans SET Name=@Name, Category=@Category, BillingCycle=@Cycle, CpuCores=@CpuCores, RamGb=@RamGb, " +
+                            "SsdGb=@SsdGb, GpuCount=@GpuCount, PricePerHour=@PricePerHour, PricePerMonth=@PricePerMonth, " +
+                            "SalePercent=@SalePercent, Description=@Description, PlanStatus=@Status, IsActive=@IsActive WHERE PlanId=@id",
+                            conn, tx))
+                        {
+                            cmd.Parameters.AddWithValue("@Name", name);
+                            cmd.Parameters.AddWithValue("@Category", category);
+                            cmd.Parameters.AddWithValue("@Cycle", cycle);
+                            cmd.Parameters.AddWithValue("@CpuCores", cpu);
+                            cmd.Parameters.AddWithValue("@RamGb", ram);
+                            cmd.Parameters.AddWithValue("@SsdGb", ssd);
+                            cmd.Parameters.AddWithValue("@GpuCount", gpu);
+                            cmd.Parameters.AddWithValue("@PricePerHour", priceHour);
+                            cmd.Parameters.AddWithValue("@PricePerMonth", priceMonth);
+                            cmd.Parameters.AddWithValue("@SalePercent", salePct);
+                            cmd.Parameters.AddWithValue("@Description", desc.Length == 0 ? (object)DBNull.Value : desc);
+                            cmd.Parameters.AddWithValue("@Status", planStatus);
+                            cmd.Parameters.AddWithValue("@IsActive", isActive);
+                            cmd.Parameters.AddWithValue("@id", PlanId);
+                            rows = cmd.ExecuteNonQuery();
+                        }
+
+                        if (rows != 1)
+                        {
+                            tx.Rollback();
+                            ShowMsg("Không tìm thấy gói dịch vụ để cập nhật (có thể đã bị xóa).", false);
+                            return;
+                        }
+                        tx.Commit();
+                    }
+                    catch
+                    {
+                        try { tx.Rollback(); } catch { }
+                        throw;
+                    }
+                }
+            }
 
             AuditLog.Write("AdminUpdate", "Plans " + EntityCode.PlanCode(PlanId) + " status=" + planStatus + " sale=" + salePct + "%");
             UpdatePreview(priceMonth, salePct, cycle);

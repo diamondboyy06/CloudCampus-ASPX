@@ -31,7 +31,7 @@
         </div>
         <p class="price md-plan-name"><asp:Label ID="lblPlanName" runat="server" /></p>
         <div class="md-price-chips">
-            <span class="md-chip"><asp:Label ID="lblPriceMonth" runat="server" /> đ/tháng</span>
+            <span class="md-chip"><asp:Label ID="lblPriceMonth" runat="server" /> <asp:Label ID="lblPriceUnit" runat="server" Text="đ/tháng" /></span>
             <span class="md-chip muted"><asp:Label ID="lblPriceHour" runat="server" /> đ/giờ</span>
         </div>
         <div class="md-kv-list">

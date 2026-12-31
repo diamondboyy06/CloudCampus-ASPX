@@ -15,6 +15,15 @@ namespace CloudCampus
 
         protected void btnFilter_Click(object sender, EventArgs e) { Bind(); }
 
+        private static string EscapeLike(string value)
+        {
+            return value
+                .Replace("\\", "\\\\")
+                .Replace("%", "\\%")
+                .Replace("_", "\\_")
+                .Replace("[", "\\[");
+        }
+
         private void Bind()
         {
             var where = new List<string>();
@@ -36,8 +45,8 @@ namespace CloudCampus
                 }
                 else
                 {
-                    where.Add("(u.FullName LIKE '%' + @kw + '%' OR u.Email LIKE '%' + @kw + '%' OR EXISTS (SELECT 1 FROM VirtualMachines vm WHERE vm.UserId=u.UserId AND vm.IpAddress LIKE @kw + '%'))");
-                    parms.Add(DataAccess.Param("@kw", kw));
+                    where.Add("(u.FullName LIKE '%' + @kw + '%' ESCAPE '\\' OR u.Email LIKE '%' + @kw + '%' ESCAPE '\\' OR EXISTS (SELECT 1 FROM VirtualMachines vm WHERE vm.UserId=u.UserId AND vm.IpAddress LIKE @kw + '%' ESCAPE '\\'))");
+                    parms.Add(DataAccess.Param("@kw", EscapeLike(kw)));
                 }
             }
 

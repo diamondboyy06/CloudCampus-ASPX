@@ -8,6 +8,10 @@ on:
     branches: [main, master]
   workflow_dispatch:
 
+permissions:
+  contents: read
+
+# Lưu ý bảo mật: Nên ghim commit SHA cho các action bên thứ ba thông qua Dependabot hoặc GitHub UI.
 jobs:
   # ------------------------------------------------------------------
   # 1. CI: Biên dịch ASP.NET Web Forms + Kiểm chứng SQL idempotent 2 lần
@@ -18,6 +22,8 @@ jobs:
     steps:
       - name: Checkout source
         uses: actions/checkout@v4
+        with:
+          persist-credentials: false
 
       - name: Precompile ASP.NET Web Site (.NET Framework 4.8)
         shell: pwsh
@@ -34,31 +40,71 @@ jobs:
         shell: pwsh
         run: |
           sqllocaldb start MSSQLLocalDB
-          Write-Host "=== Lần chạy 1: Tạo DB + 16 bảng + dữ liệu mẫu ==="
-          sqlcmd -S "(localdb)\MSSQLLocalDB" -E -i "Database\CloudCampus.sql" -b
+          Write-Host "=== Lần chạy 1: Tạo DB + 18 bảng + dữ liệu mẫu ==="
+          $out1 = sqlcmd -S "(localdb)\MSSQLLocalDB" -E -f 65001 -i "Database\CloudCampus.sql" -b -W 2>&1 | Out-String
+          Write-Host $out1
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $ok1 = [regex]::Matches($out1, "(?m)^\s*\w+\s+OK\s*$").Count
+          if ($out1 -match "THIẾU" -or $ok1 -ne 18) {
+            Write-Error "Lần chạy 1 đối chiếu DB không đạt: $ok1/18 bảng OK (cần đúng 18, không dòng THIẾU)."
+            exit 1
+          }
 
           Write-Host "=== Lần chạy 2: Kiểm chứng Idempotent ==="
-          sqlcmd -S "(localdb)\MSSQLLocalDB" -E -i "Database\CloudCampus.sql" -b
+          $out2 = sqlcmd -S "(localdb)\MSSQLLocalDB" -E -f 65001 -i "Database\CloudCampus.sql" -b -W 2>&1 | Out-String
+          Write-Host $out2
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          Write-Host "SQL Server idempotent check PASSED (16/16 bảng OK)."
+          $ok2 = [regex]::Matches($out2, "(?m)^\s*\w+\s+OK\s*$").Count
+          if ($out2 -match "THIẾU" -or $ok2 -ne 18) {
+            Write-Error "Lần chạy 2 đối chiếu DB không đạt: $ok2/18 bảng OK (cần đúng 18, không dòng THIẾU)."
+            exit 1
+          }
+          Write-Host "SQL Server idempotent check PASSED (18/18 bảng OK)."
 
       - name: Package Release Artifact
         shell: pwsh
         run: |
           $staging = Join-Path $env:RUNNER_TEMP "CloudCampus-Release"
+          if (Test-Path $staging) { Remove-Item -Path $staging -Recurse -Force }
           New-Item -ItemType Directory -Path $staging -Force | Out-Null
-          $exclude = @(".git", ".github", ".vs", "docs", "Uploads")
-          Get-ChildItem -Path $PWD -Force | Where-Object { $exclude -notcontains $_.Name } | Copy-Item -Destination $staging -Recurse -Force
+          $exclude = @(".git", ".github", ".vs", "docs", "Database", "Uploads", "Dockerfile", "docker-compose.yml", ".env.example", "CloudCampus-release.zip", "CloudCampus-submission.zip")
+          Get-ChildItem -Path $PWD -Force | Where-Object { $exclude -notcontains $_.Name -and $_.Extension -ne ".md" } | Copy-Item -Destination $staging -Recurse -Force
+          # Loại bỏ script PowerShell vận hành nhưng giữ lại Scripts\cloudcampus-ui.js cho giao diện
+          Get-ChildItem -Path $staging -Recurse -Filter "*.ps1" -File | Remove-Item -Force
+          # Đảm bảo bản release chạy với debug="false"
+          $relWebConfig = Join-Path $staging "Web.config"
+          (Get-Content -Path $relWebConfig -Raw -Encoding UTF8) -replace 'debug="true"', 'debug="false"' | Set-Content -Path $relWebConfig -Encoding UTF8
           New-Item -ItemType Directory -Path (Join-Path $staging "Uploads") -Force | Out-Null
+          if (Test-Path (Join-Path $PWD "Uploads\Web.config")) {
+            Copy-Item -Path (Join-Path $PWD "Uploads\Web.config") -Destination (Join-Path $staging "Uploads\Web.config") -Force
+          }
           Compress-Archive -Path "$staging\*" -DestinationPath "$PWD\CloudCampus-release.zip" -Force
-          Write-Host "Đã đóng gói CloudCampus-release.zip"
+          Write-Host "Đã đóng gói CloudCampus-release.zip (debug=false, đã loại Database/*.ps1/Docker/*.md)"
+
+          $subStaging = Join-Path $env:RUNNER_TEMP "CloudCampus-Submission"
+          if (Test-Path $subStaging) { Remove-Item -Path $subStaging -Recurse -Force }
+          New-Item -ItemType Directory -Path $subStaging -Force | Out-Null
+          $subExclude = @(".git", ".github", ".vs", "Uploads", "CloudCampus-release.zip", "CloudCampus-submission.zip")
+          Get-ChildItem -Path $PWD -Force | Where-Object { $subExclude -notcontains $_.Name } | Copy-Item -Destination $subStaging -Recurse -Force
+          New-Item -ItemType Directory -Path (Join-Path $subStaging "Uploads") -Force | Out-Null
+          if (Test-Path (Join-Path $PWD "Uploads\Web.config")) {
+            Copy-Item -Path (Join-Path $PWD "Uploads\Web.config") -Destination (Join-Path $subStaging "Uploads\Web.config") -Force
+          }
+          Compress-Archive -Path "$subStaging\*" -DestinationPath "$PWD\CloudCampus-submission.zip" -Force
+          Write-Host "Đã đóng gói CloudCampus-submission.zip (bao gồm Database, docs, Scripts)"
 
       - name: Upload Release Artifact
         uses: actions/upload-artifact@v4
         with:
           name: CloudCampus-release
           path: CloudCampus-release.zip
+          retention-days: 14
+
+      - name: Upload Submission Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: CloudCampus-submission
+          path: CloudCampus-submission.zip
           retention-days: 14
 
   # ------------------------------------------------------------------
@@ -69,7 +115,8 @@ jobs:
     name: Deploy to Azure Web App (Windows)
     needs: build-and-verify
     runs-on: windows-latest
-    if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
+    environment: production
+    if: (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')) || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main')
     steps:
       - name: Download Release Artifact
         uses: actions/download-artifact@v4

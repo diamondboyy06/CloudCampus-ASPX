@@ -37,9 +37,11 @@
                     </ItemTemplate>
                 </asp:TemplateField>
                 <asp:BoundField DataField="OsName" HeaderText="HĐH" />
-                <asp:BoundField DataField="Months" HeaderText="Số tháng" />
-                <asp:TemplateField HeaderText="Đơn giá / tháng">
-                    <ItemTemplate><%# string.Format("{0:N0} đ", Eval("PricePerMonth")) %></ItemTemplate>
+                <asp:TemplateField HeaderText="Số lượng (kỳ)">
+                    <ItemTemplate><%# Eval("Months") %> <%# CloudCampus.PlanPricing.NormalizeCycle(Eval("BillingCycle")) == "Yearly" ? "năm" : "tháng" %></ItemTemplate>
+                </asp:TemplateField>
+                <asp:TemplateField HeaderText="Đơn giá / kỳ">
+                    <ItemTemplate><%# string.Format("{0:N0} đ", Eval("PricePerMonth")) %> / <%# CloudCampus.PlanPricing.NormalizeCycle(Eval("BillingCycle")) == "Yearly" ? "năm" : "tháng" %></ItemTemplate>
                 </asp:TemplateField>
                 <asp:TemplateField HeaderText="Mã giảm giá">
                     <ItemTemplate>

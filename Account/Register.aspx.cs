@@ -44,27 +44,63 @@ namespace CloudCampus
             }
         }
 
+        private static bool IsValidEmail(string email)
+        {
+            try
+            {
+                var addr = new System.Net.Mail.MailAddress(email);
+                return string.Equals(addr.Address, email, StringComparison.OrdinalIgnoreCase)
+                    && email.IndexOf('.') > email.IndexOf('@') + 1;
+            }
+            catch
+            {
+                return false;
+            }
+        }
+
         protected void btnRegister_Click(object sender, EventArgs e)
         {
-            if (txtPassword.Text.Length < 8)
-            { lblError.Text = "Mật khẩu tối thiểu 8 ký tự."; lblError.Visible = true; return; }
+            string fullName = txtName.Text.Trim();
+            string email = txtEmail.Text.Trim();
+            string password = txtPassword.Text;
+
+            if (fullName.Length < 2 || fullName.Length > 100)
+            { lblError.Text = "Họ và tên phải từ 2 đến 100 ký tự."; lblError.Visible = true; return; }
+            if (email.Length == 0 || email.Length > 150 || !IsValidEmail(email))
+            { lblError.Text = "Địa chỉ email không hợp lệ (tối đa 150 ký tự)."; lblError.Visible = true; return; }
+            if (string.IsNullOrWhiteSpace(password) || password.Length < 8)
+            { lblError.Text = "Mật khẩu tối thiểu 8 ký tự và không được chỉ chứa khoảng trắng."; lblError.Visible = true; return; }
             var exists = DataAccess.Scalar("SELECT COUNT(*) FROM Users WHERE Email=@e",
-                DataAccess.Param("@e", txtEmail.Text.Trim()));
+                DataAccess.Param("@e", email));
             if (Convert.ToInt32(exists) > 0)
             { lblError.Text = "Email đã được đăng ký."; lblError.Visible = true; return; }
             // Kiểm tra lại người giới thiệu ở server lúc ghi (không tin query string).
             var referrerId = ResolveReferrerId();
-            var userId = Convert.ToInt32(DataAccess.Scalar(
-                "INSERT INTO Users(RoleId,FullName,Email,PasswordHash,ReferredByUserId) " +
-                "OUTPUT INSERTED.UserId " +
-                "VALUES((SELECT RoleId FROM Roles WHERE Name='Customer'),@name,@email,@hash,@ref)",
-                DataAccess.Param("@name", txtName.Text.Trim()),
-                DataAccess.Param("@email", txtEmail.Text.Trim()),
-                DataAccess.Param("@hash", PasswordHasher.Hash(txtPassword.Text)),
-                DataAccess.Param("@ref", (object)referrerId ?? DBNull.Value)));
+            int userId;
+            try
+            {
+                userId = Convert.ToInt32(DataAccess.Scalar(
+                    "INSERT INTO Users(RoleId,FullName,Email,PasswordHash,ReferredByUserId) " +
+                    "OUTPUT INSERTED.UserId " +
+                    "VALUES((SELECT RoleId FROM Roles WHERE Name='Customer'),@name,@email,@hash,@ref)",
+                    DataAccess.Param("@name", fullName),
+                    DataAccess.Param("@email", email),
+                    DataAccess.Param("@hash", PasswordHasher.Hash(password)),
+                    DataAccess.Param("@ref", (object)referrerId ?? DBNull.Value)));
+            }
+            catch (System.Data.SqlClient.SqlException ex)
+            {
+                if (ex.Number == 2601 || ex.Number == 2627)
+                {
+                    lblError.Text = "Email đã được đăng ký.";
+                    lblError.Visible = true;
+                    return;
+                }
+                throw;
+            }
             WalletService.EnsureWallet(userId);
-            AuthHelper.SignIn(userId, txtName.Text.Trim(), Roles.Customer);
-            AuditLog.Write("Register", txtEmail.Text.Trim() +
+            AuthHelper.SignIn(userId, fullName, Roles.Customer);
+            AuditLog.Write("Register", email +
                 (referrerId.HasValue ? "; ReferredBy=" + referrerId.Value : ""));
             Response.Redirect("~/Customer/Plans.aspx");
         }

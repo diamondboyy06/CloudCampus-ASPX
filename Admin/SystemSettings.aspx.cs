@@ -116,17 +116,50 @@ namespace CloudCampus
 
             try
             {
-                SystemSettings.Set(SystemSettings.MaintenanceMode,
-                                   maintenance ? "1" : "0");
-                SystemSettings.Set(SystemSettings.MaintenanceMessage, message);
-                SystemSettings.Set(SystemSettings.TermDiscount3M,
-                                   discount3.ToString(CultureInfo.InvariantCulture));
-                SystemSettings.Set(SystemSettings.TermDiscount6M,
-                                   discount6.ToString(CultureInfo.InvariantCulture));
-                SystemSettings.Set(SystemSettings.TermDiscount12M,
-                                   discount12.ToString(CultureInfo.InvariantCulture));
-                SystemSettings.Set(SystemSettings.ReferralReward,
-                                   referralReward.ToString(CultureInfo.InvariantCulture));
+                var pairs = new KeyValuePair<string, string>[]
+                {
+                    new KeyValuePair<string, string>(SystemSettings.MaintenanceMode, maintenance ? "1" : "0"),
+                    new KeyValuePair<string, string>(SystemSettings.MaintenanceMessage, message),
+                    new KeyValuePair<string, string>(SystemSettings.TermDiscount3M, discount3.ToString(CultureInfo.InvariantCulture)),
+                    new KeyValuePair<string, string>(SystemSettings.TermDiscount6M, discount6.ToString(CultureInfo.InvariantCulture)),
+                    new KeyValuePair<string, string>(SystemSettings.TermDiscount12M, discount12.ToString(CultureInfo.InvariantCulture)),
+                    new KeyValuePair<string, string>(SystemSettings.ReferralReward, referralReward.ToString(CultureInfo.InvariantCulture))
+                };
+
+                using (var conn = DataAccess.CreateConnection())
+                {
+                    conn.Open();
+                    using (var tx = conn.BeginTransaction())
+                    {
+                        try
+                        {
+                            foreach (var kv in pairs)
+                            {
+                                using (var cmd = new System.Data.SqlClient.SqlCommand(
+                                    "MERGE Settings WITH (HOLDLOCK) AS target " +
+                                    "USING (SELECT @key AS [Key]) AS source ON target.[Key] = source.[Key] " +
+                                    "WHEN MATCHED THEN UPDATE SET [Value]=@value " +
+                                    "WHEN NOT MATCHED THEN INSERT ([Key], [Value]) VALUES (@key, @value);",
+                                    conn, tx))
+                                {
+                                    cmd.Parameters.AddWithValue("@key", kv.Key);
+                                    cmd.Parameters.AddWithValue("@value", kv.Value ?? string.Empty);
+                                    cmd.ExecuteNonQuery();
+                                }
+                            }
+                            tx.Commit();
+                            foreach (var kv in pairs)
+                            {
+                                System.Web.HttpRuntime.Cache.Remove("CC_SETTING_" + kv.Key);
+                            }
+                        }
+                        catch
+                        {
+                            try { tx.Rollback(); } catch { }
+                            throw;
+                        }
+                    }
+                }
             }
             catch (Exception)
             {

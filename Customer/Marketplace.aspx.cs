@@ -68,11 +68,11 @@ namespace CloudCampus
 
         private void Bind()
         {
-            // Chỉ liệt kê máy của chính mình; máy đã hủy không cài được.
+            // Chỉ liệt kê máy của chính mình đang chạy (Running).
             var machines = DataAccess.Query(
                 "SELECT vm.VmId, p.Name AS PlanName, vm.Status FROM VirtualMachines vm " +
                 "JOIN Plans p ON p.PlanId=vm.PlanId " +
-                "WHERE vm.UserId=@uid AND vm.Status<>'Cancelled' ORDER BY vm.VmId DESC",
+                "WHERE vm.UserId=@uid AND vm.Status='Running' ORDER BY vm.VmId DESC",
                 DataAccess.Param("@uid", AuthHelper.CurrentUserId.Value));
             var selected = ddlVm.SelectedValue;
             ddlVm.Items.Clear();

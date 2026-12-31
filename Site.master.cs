@@ -6,6 +6,15 @@ namespace CloudCampus
 {
     public partial class SiteMaster : MasterPage
     {
+        protected override void OnInit(EventArgs e)
+        {
+            base.OnInit(e);
+            if (Page != null && Context != null && Context.Session != null && !string.IsNullOrEmpty(Context.Session.SessionID))
+            {
+                Page.ViewStateUserKey = Context.Session.SessionID;
+            }
+        }
+
         protected void Page_Load(object sender, EventArgs e)
         {
             var loggedIn = AuthHelper.IsLoggedIn;

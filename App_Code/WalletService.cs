@@ -34,6 +34,8 @@ namespace CloudCampus
             string idempotencyKey)
         {
             if (amount <= 0) throw new ArgumentException("Số tiền nạp phải dương.");
+            if (amount != decimal.Truncate(amount))
+                throw new ArgumentException("Số tiền nạp phải là số nguyên VND.");
             return ChangeBalance(userId, amount, "Deposit", note, idempotencyKey);
         }
 
@@ -41,7 +43,7 @@ namespace CloudCampus
         {
             if (string.IsNullOrWhiteSpace(idempotencyKey)) return null;
             var key = idempotencyKey.Trim();
-            return key.Length <= 64 ? key : key.Substring(0, 64);
+            return key.Length <= 64 ? key : EntityCode.HashSha256(key);
         }
 
         /// <summary>Request token đã ghi giao dịch chưa (kiểm tra trong
@@ -66,10 +68,12 @@ namespace CloudCampus
             return ex.Number == 2601 || ex.Number == 2627;
         }
 
-        /// <summary>Trừ tiền; trả false nếu số dư không đủ, không trừ âm.</summary>
+        /// <summary>Trừ tiền; trả false nếu số dư không đủ hoặc chưa có ví, không trừ âm.</summary>
         public static bool TryCharge(int userId, decimal amount, string type, string note)
         {
             if (amount < 0) throw new ArgumentException("Số tiền trừ không được âm.");
+            if (amount != decimal.Truncate(amount))
+                throw new ArgumentException("Số tiền trừ phải là số nguyên VND.");
             using (var conn = DataAccess.CreateConnection())
             {
                 conn.Open();
@@ -80,17 +84,36 @@ namespace CloudCampus
                         "SELECT Balance FROM Wallets WITH (UPDLOCK) WHERE UserId=@uid", conn, tx))
                     {
                         cmd.Parameters.AddWithValue("@uid", userId);
-                        var balance = Convert.ToDecimal(cmd.ExecuteScalar() ?? 0m);
+                        var balanceObj = cmd.ExecuteScalar();
+                        if (balanceObj == null || balanceObj == DBNull.Value)
+                        {
+                            tx.Rollback();
+                            return false;
+                        }
+                        var balance = Convert.ToDecimal(balanceObj);
                         if (balance < amount) { tx.Rollback(); return false; }
                     }
+                    int updated;
                     using (var cmd = new SqlCommand(
-                        "UPDATE Wallets SET Balance=Balance-@amt WHERE UserId=@uid;" +
-                        "INSERT INTO Transactions(UserId,Type,Amount,Note) VALUES(@uid,@type,-@amt,@note);",
+                        "UPDATE Wallets SET Balance=Balance-@amt WHERE UserId=@uid AND Balance>=@amt",
                         conn, tx))
                     {
                         cmd.Parameters.AddWithValue("@uid", userId);
                         cmd.Parameters.AddWithValue("@amt", amount);
+                        updated = cmd.ExecuteNonQuery();
+                    }
+                    if (updated != 1)
+                    {
+                        tx.Rollback();
+                        return false;
+                    }
+                    using (var cmd = new SqlCommand(
+                        "INSERT INTO Transactions(UserId,Type,Amount,Note) VALUES(@uid,@type,-@amt,@note)",
+                        conn, tx))
+                    {
+                        cmd.Parameters.AddWithValue("@uid", userId);
                         cmd.Parameters.AddWithValue("@type", type);
+                        cmd.Parameters.AddWithValue("@amt", amount);
                         cmd.Parameters.AddWithValue("@note", (object)note ?? DBNull.Value);
                         cmd.ExecuteNonQuery();
                     }
@@ -102,6 +125,9 @@ namespace CloudCampus
 
         public static void Refund(int userId, decimal amount, string note)
         {
+            if (amount < 0) throw new ArgumentException("Số tiền hoàn không được âm.");
+            if (amount != decimal.Truncate(amount))
+                throw new ArgumentException("Số tiền hoàn phải là số nguyên VND.");
             if (amount > 0) ChangeBalance(userId, amount, "Refund", note, null);
         }
 

@@ -1,4 +1,5 @@
 using System;
+using System.Globalization;
 using System.Security.Cryptography;
 
 namespace CloudCampus
@@ -11,6 +12,9 @@ namespace CloudCampus
     public static class PasswordHasher
     {
         private const int Iterations = 100000;
+        private const int MinIterations = 10000;
+        private const int MaxIterations = 1000000;
+        private const int MinSaltBytes = 8;
         private const int SaltBytes = 16;
         private const int HashBytes = 32;
 
@@ -29,7 +33,9 @@ namespace CloudCampus
             var parts = stored.Split('.');
             if (parts.Length != 3) return false;
             int iterations;
-            if (!int.TryParse(parts[0], out iterations)) return false;
+            if (!int.TryParse(parts[0], NumberStyles.None, CultureInfo.InvariantCulture, out iterations)
+                || iterations < MinIterations || iterations > MaxIterations)
+                return false;
             byte[] salt, expected;
             try
             {
@@ -37,6 +43,7 @@ namespace CloudCampus
                 expected = Convert.FromBase64String(parts[2]);
             }
             catch (FormatException) { return false; }
+            if (salt.Length < MinSaltBytes || expected.Length != HashBytes) return false;
             var actual = Derive(password, salt, iterations);
             return FixedTimeEquals(actual, expected);
         }

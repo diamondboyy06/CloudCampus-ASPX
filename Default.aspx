@@ -4,6 +4,7 @@
 
 <!-- ===== WORKSPACE DASHBOARD (CHỈ HIỆN KHI ĐÃ ĐĂNG NHẬP) ===== -->
 <asp:PlaceHolder ID="phWorkspace" runat="server" Visible="false">
+<asp:Label ID="lblForbiddenWs" runat="server" Visible="false" CssClass="msg-error" />
 <div class="ws-home">
     <div class="ws-hero-row">
         <div>
@@ -59,6 +60,7 @@
 
 <!-- ===== LANDING PAGE (CHỈ HIỆN KHI CHƯA ĐĂNG NHẬP) ===== -->
 <asp:PlaceHolder ID="phLanding" runat="server">
+<asp:Label ID="lblForbiddenLanding" runat="server" Visible="false" CssClass="msg-error" />
 
 <!-- ===== 1. HERO CĂN GIỮA + ICON BADGE ĐỘNG + CỬA SỔ PREVIEW MACOS ===== -->
 <section class="vc-hero" id="top">
@@ -367,23 +369,7 @@
 
 <script>
 (function () {
-    // 1. Cycling icon badge in Hero Title
-    var badge = document.getElementById('vcHeroBadge');
-    var iconPaths = [
-        '<path d="M17.5 19H9a7 7 0 1 1 6.71-9h1.79a4.5 4.5 0 1 1 0 9Z"/>',
-        '<rect x="4" y="4" width="16" height="16" rx="2"/><rect x="9" y="9" width="6" height="6"/><path d="M9 1v3M15 1v3M9 20v3M15 20v3M20 9h3M20 14h3M1 9h3M1 14h3"/>',
-        '<path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/>',
-        '<polyline points="4 17 10 11 4 5"/><line x1="12" y1="19" x2="20" y2="19"/>'
-    ];
-    if (badge && !(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches)) {
-        var idx = 0;
-        setInterval(function () {
-            idx = (idx + 1) % iconPaths.length;
-            badge.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">' + iconPaths[idx] + '</svg>';
-        }, 2000);
-    }
-
-    // 2. Pill-Tab Workflow switcher
+    // 1. Pill-Tab Workflow switcher
     var wfData = {
         provision: {
             heading: 'Kiểm tra tài nguyên Node thật trước khi cấp',

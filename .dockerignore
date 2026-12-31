@@ -12,3 +12,7 @@ docker-compose.yml
 Dockerfile
 Uploads/*
 !Uploads/.gitkeep
+!Uploads/Web.config
+Database
+Scripts/*.ps1
+.env.example

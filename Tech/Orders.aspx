@@ -50,7 +50,7 @@
                     <asp:Button runat="server" Text="Trả hàng / Hoàn tiền" CssClass="btn danger btn-sm"
                         CommandName="RefundVm"
                         CommandArgument='<%# Eval("UserId") + "|" + Eval("VmId") + "|" + Eval("InvoiceId") %>'
-                        Enabled='<%# Eval("VmId") != DBNull.Value && Convert.ToString(Eval("VmStatus")) != "Cancelled" %>'
+                        Enabled='<%# Eval("VmId") != DBNull.Value && Convert.ToString(Eval("InvoiceStatus")) == "Paid" && Convert.ToString(Eval("VmStatus")) != "Cancelled" %>'
                         OnClientClick="return confirm('Xác nhận hủy máy và hoàn tiền phần chưa dùng vào ví khách hàng?');" />
                 </ItemTemplate>
             </asp:TemplateField>

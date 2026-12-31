@@ -92,8 +92,8 @@ namespace CloudCampus
             lblStatus.Text = "<span class=\"badge " + StatusClass(status) + "\">" +
                              HttpUtility.HtmlEncode(status) + "</span>";
 
-            // Máy đã hủy: khóa biểu mẫu thêm/sửa (xóa quy tắc cũ vẫn cho phép).
-            _machineCancelled = status == "Cancelled";
+            // Máy đã hủy hoặc đang tạm khóa: khóa biểu mẫu thêm/sửa.
+            _machineCancelled = status == "Cancelled" || status == "Suspended";
             var canEdit = !_machineCancelled;
             txtPort.Enabled = canEdit;
             ddlProtocol.Enabled = canEdit;
@@ -199,7 +199,7 @@ namespace CloudCampus
                 "INSERT INTO FirewallRules(VmId, Port, Protocol, [Action], SourceIp) " +
                 "SELECT vm.VmId, @port, @protocol, @action, @sourceIp " +
                 "FROM VirtualMachines vm " +
-                "WHERE vm.VmId=@vm AND vm.UserId=@uid AND vm.Status<>'Cancelled' " +
+                "WHERE vm.VmId=@vm AND vm.UserId=@uid AND vm.Status NOT IN ('Cancelled','Suspended') " +
                 "AND (SELECT COUNT(*) FROM FirewallRules fr WITH (UPDLOCK, HOLDLOCK) " +
                 "WHERE fr.VmId=vm.VmId AND fr.IsActive=1) < @max",
                 DataAccess.Param("@port", port),
@@ -211,7 +211,7 @@ namespace CloudCampus
                 DataAccess.Param("@max", MaxRulesPerVm));
             if (inserted == 0)
             {
-                ShowMsg("Không thêm được quy tắc: máy không hợp lệ, đã hủy, " +
+                ShowMsg("Không thêm được quy tắc: máy không hợp lệ, đã hủy hoặc đang tạm khóa (Suspended), " +
                         "hoặc đã đủ " + MaxRulesPerVm + " quy tắc cho máy này.", false);
             }
             else
@@ -234,8 +234,8 @@ namespace CloudCampus
                 "UPDATE fr SET fr.Port=@port, fr.Protocol=@protocol, " +
                 "fr.[Action]=@action, fr.SourceIp=@sourceIp " +
                 "FROM FirewallRules fr JOIN VirtualMachines vm ON vm.VmId=fr.VmId " +
-                "WHERE fr.Id=@id AND fr.VmId=@vm AND vm.UserId=@uid " +
-                "AND vm.Status<>'Cancelled'",
+                "WHERE fr.Id=@id AND fr.VmId=@vm AND vm.UserId=@uid AND fr.IsActive=1 " +
+                "AND vm.Status NOT IN ('Cancelled','Suspended')",
                 DataAccess.Param("@port", port),
                 DataAccess.Param("@protocol", protocol),
                 DataAccess.Param("@action", action),
@@ -246,7 +246,7 @@ namespace CloudCampus
             if (updated == 0)
             {
                 ShowMsg("Không cập nhật được quy tắc: quy tắc/máy không hợp lệ " +
-                        "hoặc máy đã hủy.", false);
+                        "hoặc máy đã hủy/đang tạm khóa (Suspended).", false);
             }
             else
             {
@@ -278,7 +278,7 @@ namespace CloudCampus
                 "SELECT fr.Id, fr.Port, fr.Protocol, fr.[Action] AS [Action], " +
                 "fr.SourceIp, vm.Status FROM FirewallRules fr " +
                 "JOIN VirtualMachines vm ON vm.VmId=fr.VmId " +
-                "WHERE fr.Id=@id AND fr.VmId=@vm AND vm.UserId=@uid",
+                "WHERE fr.Id=@id AND fr.VmId=@vm AND vm.UserId=@uid AND fr.IsActive=1",
                 DataAccess.Param("@id", ruleId),
                 DataAccess.Param("@vm", VmId),
                 DataAccess.Param("@uid", AuthHelper.CurrentUserId.Value));
@@ -290,10 +290,10 @@ namespace CloudCampus
             }
 
             var r = rows.Rows[0];
-            if (Convert.ToString(r["Status"]) == "Cancelled")
+            var vmStatus = Convert.ToString(r["Status"]);
+            if (vmStatus == "Cancelled" || vmStatus == "Suspended")
             {
-                ShowMsg("Máy đã hủy (Cancelled): không sửa được quy tắc, " +
-                        "chỉ xóa được quy tắc cũ.", false);
+                ShowMsg("Máy đã hủy hoặc đang tạm khóa (" + vmStatus + "): không thể sửa quy tắc tường lửa.", false);
                 Bind();
                 return;
             }
@@ -313,11 +313,11 @@ namespace CloudCampus
 
         private void DeleteRule(int ruleId)
         {
-            // Đọc trước (kèm JOIN sở hữu) để ghi audit đủ chi tiết quy tắc bị xóa.
+            // Đọc trước (kèm JOIN sở hữu) để kiểm tra trạng thái và ghi audit đủ chi tiết quy tắc bị xóa.
             var rows = DataAccess.Query(
-                "SELECT fr.Port, fr.Protocol, fr.[Action] AS [Action], fr.SourceIp " +
+                "SELECT fr.Port, fr.Protocol, fr.[Action] AS [Action], fr.SourceIp, vm.Status " +
                 "FROM FirewallRules fr JOIN VirtualMachines vm ON vm.VmId=fr.VmId " +
-                "WHERE fr.Id=@id AND fr.VmId=@vm AND vm.UserId=@uid",
+                "WHERE fr.Id=@id AND fr.VmId=@vm AND vm.UserId=@uid AND fr.IsActive=1",
                 DataAccess.Param("@id", ruleId),
                 DataAccess.Param("@vm", VmId),
                 DataAccess.Param("@uid", AuthHelper.CurrentUserId.Value));
@@ -328,17 +328,26 @@ namespace CloudCampus
                 return;
             }
 
-            // Xóa mềm (chỉ cập nhật IsActive=0) kèm JOIN quyền sở hữu để lưu lịch sử an toàn.
+            var vmStatus = Convert.ToString(rows.Rows[0]["Status"]);
+            if (vmStatus == "Cancelled" || vmStatus == "Suspended")
+            {
+                ShowMsg("Máy đã hủy hoặc đang tạm khóa (" + vmStatus + "): không thể xóa quy tắc tường lửa.", false);
+                Bind();
+                return;
+            }
+
+            // Xóa mềm (chỉ cập nhật IsActive=0) kèm JOIN quyền sở hữu và chặn máy đã hủy/tạm khóa.
             var deleted = DataAccess.Execute(
                 "UPDATE fr SET fr.IsActive=0 FROM FirewallRules fr " +
                 "JOIN VirtualMachines vm ON vm.VmId=fr.VmId " +
-                "WHERE fr.Id=@id AND fr.VmId=@vm AND vm.UserId=@uid AND fr.IsActive=1",
+                "WHERE fr.Id=@id AND fr.VmId=@vm AND vm.UserId=@uid AND fr.IsActive=1 " +
+                "AND vm.Status NOT IN ('Cancelled','Suspended')",
                 DataAccess.Param("@id", ruleId),
                 DataAccess.Param("@vm", VmId),
                 DataAccess.Param("@uid", AuthHelper.CurrentUserId.Value));
             if (deleted == 0)
             {
-                ShowMsg("Không tìm thấy quy tắc của bạn để xóa.", false);
+                ShowMsg("Không tìm thấy quy tắc của bạn hoặc máy đã hủy/đang tạm khóa (Suspended).", false);
             }
             else
             {
@@ -401,7 +410,7 @@ namespace CloudCampus
                     return false;
             }
 
-            if (!TryNormalizeSourceIp(txtSourceIp.Text, out sourceIp))
+            if (!TryNormalizeSourceIp(txtSourceIp.Text.Trim(), out sourceIp))
             {
                 error = "IP nguồn không hợp lệ: hãy nhập IPv4 hoặc IPv4/CIDR, " +
                         "ví dụ 0.0.0.0/0 hoặc 203.0.113.10/32 " +

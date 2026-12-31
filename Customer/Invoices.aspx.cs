@@ -17,7 +17,7 @@ namespace CloudCampus
         {
             AuthHelper.RequireRole(Roles.Customer);
             gv.DataSource = DataAccess.Query(
-                "SELECT * FROM Invoices WHERE UserId=@uid ORDER BY InvoiceId DESC",
+                "SELECT TOP (200) * FROM Invoices WHERE UserId=@uid ORDER BY InvoiceId DESC",
                 DataAccess.Param("@uid", AuthHelper.CurrentUserId.Value));
             gv.DataBind();
         }

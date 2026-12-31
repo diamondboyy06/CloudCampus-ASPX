@@ -29,10 +29,11 @@ namespace CloudCampus
             foreach (DataRow row in expiring.Rows)
             {
                 var expireAt = Convert.ToDateTime(row["ExpireAt"]);
-                int days = (int)Math.Ceiling((expireAt - DateTime.Now).TotalDays);
-                string when = days < 0 ? "đã hết hạn" : days == 0 ? "hết hạn hôm nay"
-                    : "còn " + days + " ngày";
-                AddItem(html, days <= 1 ? "cancelled" : "unpaid", "Máy sắp hết hạn",
+                var now = DateTime.Now;
+                bool overdue = expireAt <= now;
+                int days = overdue ? 0 : (int)Math.Ceiling((expireAt - now).TotalDays);
+                string when = overdue ? "đã quá hạn" : "còn " + days + " ngày";
+                AddItem(html, overdue || days <= 1 ? "cancelled" : "unpaid", "Máy sắp hết hạn",
                     "Máy #" + Convert.ToInt32(row["VmId"]) + " (" +
                     Convert.ToString(row["PlanName"]) + ") " + when + " — " +
                     expireAt.ToString("dd/MM/yyyy") + ". Gia hạn để tránh gián đoạn.",

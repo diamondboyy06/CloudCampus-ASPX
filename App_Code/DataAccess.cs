@@ -14,7 +14,27 @@ namespace CloudCampus
     {
         private static string ConnectionString
         {
-            get { return ConfigurationManager.ConnectionStrings["CloudCampusDb"].ConnectionString; }
+            get
+            {
+                // Ưu tiên biến môi trường khi chạy Docker/production:
+                // container Windows không dùng được Integrated Security của
+                // máy host, nên compose truyền CLOUDCAMPUS_DB_CONNECTION
+                // (SQL authentication, Data Source=host.docker.internal,...).
+                // Dev/IIS Express không đặt biến này thì dùng Web.config.
+                string fromEnv = Environment.GetEnvironmentVariable("CLOUDCAMPUS_DB_CONNECTION");
+                if (!string.IsNullOrWhiteSpace(fromEnv))
+                {
+                    return fromEnv.Trim();
+                }
+                var setting = ConfigurationManager.ConnectionStrings["CloudCampusDb"];
+                if (setting == null || string.IsNullOrWhiteSpace(setting.ConnectionString))
+                {
+                    throw new InvalidOperationException(
+                        "Thiếu chuỗi kết nối: đặt biến môi trường CLOUDCAMPUS_DB_CONNECTION " +
+                        "hoặc khai báo connectionStrings/CloudCampusDb trong Web.config.");
+                }
+                return setting.ConnectionString;
+            }
         }
 
         public static SqlConnection CreateConnection()

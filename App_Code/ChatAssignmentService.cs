@@ -31,10 +31,11 @@ namespace CloudCampus
                 "SELECT u.UserId, u.FullName, u.Email, r.Name AS RoleName, " +
                 "CASE WHEN u.LastSeenAt >= DATEADD(MINUTE, -5, GETDATE()) THEN 1 ELSE 0 END AS IsOnline, " +
                 "(SELECT COUNT(*) FROM ChatThreads ct WHERE ct.AssignedTechUserId=u.UserId AND ct.Status IN ('Open','InProgress')) AS ActiveChats, " +
-                "(SELECT COUNT(*) FROM SupportTickets st WHERE st.Status IN ('Open','InProgress')) AS OpenTickets, " +
+                "(SELECT COUNT(*) FROM SupportTickets st WHERE st.AssignedTo=u.UserId AND st.Status IN ('Open','InProgress')) AS OpenTickets, " +
                 "ISNULL((SELECT MAX(ct2.CreatedAt) FROM ChatThreads ct2 WHERE ct2.AssignedTechUserId=u.UserId), '1900-01-01') AS LastAssignedAt " +
                 "FROM Users u JOIN Roles r ON r.RoleId=u.RoleId " +
-                "WHERE u.IsActive=1 AND r.Name IN ('Technician','Admin') " +
+                "WHERE u.IsActive=1 AND (u.LockedUntil IS NULL OR u.LockedUntil <= GETDATE()) " +
+                "AND r.Name IN ('Technician','Admin') " +
                 "ORDER BY CASE r.Name WHEN 'Technician' THEN 0 ELSE 1 END, u.UserId");
         }
 
@@ -43,7 +44,7 @@ namespace CloudCampus
             var dt = GetAgentWorkloadTable();
             if (dt.Rows.Count == 0) return null;
 
-            AgentCandidate bestTech = null;
+            AgentCandidate bestOnlineTech = null;
             AgentCandidate bestAny = null;
 
             foreach (DataRow row in dt.Rows)
@@ -57,7 +58,7 @@ namespace CloudCampus
                 string role = Convert.ToString(row["RoleName"]);
                 DateTime lastAssigned = Convert.ToDateTime(row["LastAssignedAt"]);
 
-                int score = (chats * 10) + (tickets * 2) - (online ? 100 : 0);
+                int score = CalculateScore(online, chats, tickets);
 
                 var cand = new AgentCandidate
                 {
@@ -73,10 +74,10 @@ namespace CloudCampus
                 };
 
                 if (IsBetter(cand, bestAny)) bestAny = cand;
-                if (role == "Technician" && IsBetter(cand, bestTech)) bestTech = cand;
+                if (role == "Technician" && online && IsBetter(cand, bestOnlineTech)) bestOnlineTech = cand;
             }
 
-            return bestTech ?? bestAny;
+            return bestOnlineTech ?? bestAny;
         }
 
         private static bool IsBetter(AgentCandidate a, AgentCandidate b)

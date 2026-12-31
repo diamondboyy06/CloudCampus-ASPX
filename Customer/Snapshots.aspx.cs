@@ -71,9 +71,10 @@ namespace CloudCampus
             var status = Convert.ToString(r["Status"]);
             lblStatus.Text = "<span class=\"badge " + StatusClass(status) + "\">" +
                              HttpUtility.HtmlEncode(status) + "</span>";
-            // Máy đã hủy: không tạo thêm snapshot (xóa snapshot cũ vẫn cho phép).
-            btnCreate.Enabled = status != "Cancelled";
-            txtName.Enabled = status != "Cancelled";
+            // Máy đã hủy hoặc đang tạm khóa: không tạo thêm snapshot.
+            bool locked = status == "Cancelled" || status == "Suspended";
+            btnCreate.Enabled = !locked;
+            txtName.Enabled = !locked;
 
             gv.DataSource = DataAccess.Query(
                 "SELECT s.Id, s.Name, s.SizeGB, s.CreatedAt FROM Snapshots s " +
@@ -139,7 +140,7 @@ namespace CloudCampus
                 "INSERT INTO Snapshots(VmId, Name, SizeGB) " +
                 "SELECT vm.VmId, @name, CASE WHEN p.SsdGb * 0.6 < 1 THEN 1 ELSE p.SsdGb * 0.6 END " +
                 "FROM VirtualMachines vm JOIN Plans p ON p.PlanId=vm.PlanId " +
-                "WHERE vm.VmId=@vm AND vm.UserId=@uid AND vm.Status<>'Cancelled' " +
+                "WHERE vm.VmId=@vm AND vm.UserId=@uid AND vm.Status NOT IN ('Cancelled','Suspended') " +
                 "AND (SELECT COUNT(*) FROM Snapshots s WITH (UPDLOCK, HOLDLOCK) " +
                 "WHERE s.VmId=vm.VmId AND s.IsActive=1) < @max",
                 DataAccess.Param("@name", name),
@@ -148,7 +149,7 @@ namespace CloudCampus
                 DataAccess.Param("@max", MaxSnapshotsPerVm));
             if (inserted == 0)
             {
-                ShowMsg("Không tạo được snapshot: máy không hợp lệ, đã hủy, " +
+                ShowMsg("Không tạo được snapshot: máy không hợp lệ, đã hủy hoặc đang tạm khóa (Suspended), " +
                         "hoặc đã đủ " + MaxSnapshotsPerVm + " snapshot cho máy này.", false);
             }
             else
@@ -168,16 +169,17 @@ namespace CloudCampus
             if (!int.TryParse(Convert.ToString(e.CommandArgument), out snapId))
             { ShowMsg("Snapshot không hợp lệ.", false); Bind(); return; }
 
-            // Xóa mềm (chỉ cập nhật IsActive=0) kèm JOIN quyền sở hữu máy để lưu lịch sử an toàn.
+            // Xóa mềm (chỉ cập nhật IsActive=0) kèm JOIN quyền sở hữu và chặn máy đã hủy/tạm khóa.
             var deleted = DataAccess.Execute(
                 "UPDATE s SET s.IsActive=0 FROM Snapshots s JOIN VirtualMachines vm ON vm.VmId=s.VmId " +
-                "WHERE s.Id=@id AND s.VmId=@vm AND vm.UserId=@uid AND s.IsActive=1",
+                "WHERE s.Id=@id AND s.VmId=@vm AND vm.UserId=@uid AND s.IsActive=1 " +
+                "AND vm.Status NOT IN ('Cancelled','Suspended')",
                 DataAccess.Param("@id", snapId),
                 DataAccess.Param("@vm", VmId),
                 DataAccess.Param("@uid", AuthHelper.CurrentUserId.Value));
             if (deleted == 0)
             {
-                ShowMsg("Không tìm thấy snapshot của bạn để xóa.", false);
+                ShowMsg("Không xóa được snapshot: không tìm thấy snapshot của bạn, hoặc máy đã hủy/đang tạm khóa (Suspended).", false);
             }
             else
             {

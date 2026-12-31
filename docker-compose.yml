@@ -1,7 +1,15 @@
 # CloudCampus — Docker Compose (Windows Containers)
 # Chạy: docker compose up -d --build
-# Mặc định kết nối tới SQL Server trên máy host (host.docker.internal\SQLEXPRESS)
-# hoặc cấu hình chuỗi kết nối trong file .env
+#
+# Database: container KHÔNG dùng Integrated Security của máy host được.
+# DataAccess đọc biến môi trường CLOUDCAMPUS_DB_CONNECTION trước Web.config,
+# nên compose truyền chuỗi kết nối SQL authentication trỏ về SQL Server
+# trên host qua host.docker.internal. Tạo login SQL riêng (xem
+# docs/deploy-guide.md), đặt mật khẩu thật trong file .env (không commit),
+# ví dụ:
+#   CLOUDCAMPUS_DB_CONNECTION=Data Source=host.docker.internal,1433;Initial Catalog=CloudCampus;User ID=cloudcampus_app;Password=<mat-khau-that>;TrustServerCertificate=True
+# Lưu ý: mật khẩu chứa ký tự $ phải viết $$ trong .env để compose không
+# hiểu nhầm là biến.
 
 services:
   web:
@@ -12,8 +20,10 @@ services:
     ports:
       - "${WEB_PORT:-8080}:80"
     environment:
-      # Chuỗi kết nối SQL Server (có thể ghi đè qua .env khi deploy)
       - CLOUDCAMPUS_ENV=${CLOUDCAMPUS_ENV:-Production}
+      # Placeholder CHANGE_ME chỉ để compose parse được khi chưa có .env;
+      # phải ghi đè bằng chuỗi thật (SQL auth) trong .env trước khi chạy.
+      - "CLOUDCAMPUS_DB_CONNECTION=${CLOUDCAMPUS_DB_CONNECTION:-Data Source=host.docker.internal,1433;Initial Catalog=CloudCampus;User ID=cloudcampus_app;Password=CHANGE_ME;TrustServerCertificate=True}"
     volumes:
       - ./Uploads:C:\inetpub\wwwroot\Uploads
     restart: unless-stopped

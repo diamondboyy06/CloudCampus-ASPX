@@ -4,6 +4,7 @@ obj/
 *.user
 Uploads/*
 !Uploads/.gitkeep
+!Uploads/Web.config
 packages/
 
 ezy/

@@ -1,5 +1,8 @@
 using System;
+using System.Collections.Generic;
 using System.Globalization;
+using System.Web;
+using System.Web.Caching;
 
 namespace CloudCampus
 {
@@ -19,19 +22,37 @@ namespace CloudCampus
         public const string TermDiscount12M = "term_discount_12m";
         public const string ReferralReward = "referral_reward";
 
+        private const string CachePrefix = "CC_SETTING_";
+        private const int CacheSeconds = 30;
+        private static readonly object MissingSentinel = new object();
+
         public const string DefaultMaintenanceMessage =
             "Hệ thống đang bảo trì theo kế hoạch. Máy ảo hiện tại vẫn hoạt động; " +
             "vui lòng quay lại sau ít phút.";
 
         public static string Get(string key, string defaultValue)
         {
+            if (string.IsNullOrEmpty(key)) return defaultValue;
+            string cacheKey = CachePrefix + key;
+            var cached = HttpRuntime.Cache.Get(cacheKey);
+            if (cached != null)
+            {
+                if (ReferenceEquals(cached, MissingSentinel)) return defaultValue;
+                var cachedText = cached as string;
+                return string.IsNullOrWhiteSpace(cachedText) ? defaultValue : cachedText;
+            }
             try
             {
                 var v = DataAccess.Scalar(
                     "SELECT [Value] FROM Settings WHERE [Key]=@key",
                     DataAccess.Param("@key", key));
-                if (v == null || v == DBNull.Value) return defaultValue;
-                var text = Convert.ToString(v);
+                object toCache = (v == null || v == DBNull.Value)
+                    ? MissingSentinel
+                    : Convert.ToString(v);
+                HttpRuntime.Cache.Insert(cacheKey, toCache, null,
+                    DateTime.UtcNow.AddSeconds(CacheSeconds), Cache.NoSlidingExpiration);
+                if (ReferenceEquals(toCache, MissingSentinel)) return defaultValue;
+                var text = (string)toCache;
                 return string.IsNullOrWhiteSpace(text) ? defaultValue : text;
             }
             catch
@@ -84,16 +105,52 @@ namespace CloudCampus
             }
         }
 
+        public static void Invalidate(string key)
+        {
+            if (string.IsNullOrEmpty(key)) return;
+            HttpRuntime.Cache.Remove(CachePrefix + key);
+        }
+
+        public static void InvalidateAll()
+        {
+            var keysToRemove = new List<string>();
+            var enumerator = HttpRuntime.Cache.GetEnumerator();
+            while (enumerator.MoveNext())
+            {
+                var cacheKey = enumerator.Key as string;
+                if (cacheKey != null && cacheKey.StartsWith(CachePrefix, StringComparison.Ordinal))
+                {
+                    keysToRemove.Add(cacheKey);
+                }
+            }
+            foreach (var cacheKey in keysToRemove)
+            {
+                HttpRuntime.Cache.Remove(cacheKey);
+            }
+            Invalidate(MaintenanceMode);
+            Invalidate(MaintenanceMessage);
+            Invalidate(TermDiscount3M);
+            Invalidate(TermDiscount6M);
+            Invalidate(TermDiscount12M);
+            Invalidate(ReferralReward);
+        }
+
         /// <summary>Upsert một khóa. Ném exception nếu bảng chưa có để nơi gọi báo migration.</summary>
         public static void Set(string key, string value)
         {
+            if (string.IsNullOrWhiteSpace(key))
+                throw new ArgumentException("Khóa cài đặt không được để trống.");
+            var safeValue = value ?? string.Empty;
+            if (safeValue.Length > 500)
+                throw new ArgumentException("Giá trị cài đặt không được vượt quá 500 ký tự.");
             DataAccess.Execute(
-                "MERGE Settings AS target " +
+                "MERGE Settings WITH (HOLDLOCK) AS target " +
                 "USING (SELECT @key AS [Key]) AS source ON target.[Key] = source.[Key] " +
                 "WHEN MATCHED THEN UPDATE SET [Value]=@value " +
                 "WHEN NOT MATCHED THEN INSERT ([Key], [Value]) VALUES (@key, @value);",
                 DataAccess.Param("@key", key),
-                DataAccess.Param("@value", value ?? string.Empty));
+                DataAccess.Param("@value", safeValue));
+            Invalidate(key);
         }
     }
 }

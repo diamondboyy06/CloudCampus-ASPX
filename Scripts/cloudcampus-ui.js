@@ -91,7 +91,11 @@
     if (navigator.clipboard && navigator.clipboard.writeText) {
       navigator.clipboard.writeText(val).then(function () {
         window.ccToast("Đã sao chép " + (label || "nội dung") + " vào clipboard.", "ok");
+      }).catch(function () {
+        window.ccToast("Không thể sao chép tự động — trình duyệt từ chối quyền clipboard.", "err");
       });
+    } else {
+      window.ccToast("Trình duyệt không hỗ trợ sao chép clipboard tự động.", "err");
     }
   };
 
@@ -170,7 +174,7 @@
 
     var userLabel = document.querySelector('[id$="lblUser"]');
     var avatar = document.getElementById("userAvatar");
-    var chip = document.getElementById("userChip");
+    var chip = document.querySelector('[id$="lnkUserChip"]');
     if (userLabel && chip) {
       var raw = (userLabel.textContent || "").replace(/\s*·\s*$/, "").trim();
       if (raw) {
@@ -286,7 +290,13 @@
         var btn = document.createElement("button");
         btn.type = "button";
         btn.className = "cmd-item" + (idx === activeIdx ? " active" : "");
-        btn.innerHTML = '<span>' + item.label + '</span><span class="cmd-item-sub">' + item.group + '</span>';
+        var lbl = document.createElement("span");
+        lbl.textContent = item.label;
+        var sub = document.createElement("span");
+        sub.className = "cmd-item-sub";
+        sub.textContent = item.group;
+        btn.appendChild(lbl);
+        btn.appendChild(sub);
         btn.addEventListener("click", function () { execute(item); });
         list.appendChild(btn);
       });
@@ -365,7 +375,7 @@
   // Bảo vệ chống CSV injection khi xuất file mở bằng Excel
   function csvCell(val) {
     var s = String(val == null ? "" : val).replace(/\r?\n/g, " ");
-    if (/^[=+\-@\t\r]/.test(s)) s = "'" + s;
+    if (/^[\s\uFEFF\u200B-\u200D]*[=+\-@\t\r|＝＋－＠｜]/.test(s)) s = "'" + s;
     return '"' + s.replace(/"/g, '""') + '"';
   }
 
@@ -581,7 +591,9 @@
       btn.className = "copy-btn";
       btn.textContent = "Sao chép";
       btn.addEventListener("click", function () {
-        var text = box.innerText.replace(/Sao chép|Đã chép/g, "").trim();
+        var clone = box.cloneNode(true);
+        clone.querySelectorAll(".copy-btn").forEach(function (b) { b.remove(); });
+        var text = (clone.innerText || clone.textContent || "").trim();
         window.ccCopyText(text, "lệnh console");
         btn.textContent = "Đã chép";
         setTimeout(function () { btn.textContent = "Sao chép"; }, 1600);
@@ -596,12 +608,18 @@
     document.body.appendChild(bar);
 
     document.addEventListener("click", function (e) {
+      if (e.defaultPrevented || e.button !== 0 || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return;
       var a = e.target && e.target.closest ? e.target.closest("a[href]") : null;
-      if (!a) return;
+      if (!a || a.hasAttribute("download")) return;
       var href = a.getAttribute("href") || "";
       if (href.indexOf("#") === 0 || href.indexOf("javascript:") === 0 || a.target === "_blank") return;
       bar.style.opacity = "1";
       bar.style.width = "72%";
+    });
+
+    window.addEventListener("pageshow", function () {
+      bar.style.opacity = "0";
+      bar.style.width = "0%";
     });
 
     var topBtn = document.createElement("button");
@@ -777,6 +795,8 @@
 
     var blocks = [];
     main.querySelectorAll(".page-head > p, .warn-box, .note-box").forEach(function (el) {
+      if (el.matches('#MainContent_pnlMaintenance, [id$="pnlMaintenance"], .warn-box-persistent')) return;
+      if (el.closest('#MainContent_pnlMaintenance, [id$="pnlMaintenance"], .warn-box-persistent')) return;
       var text = (el.textContent || "").trim();
       if (!text) return;
       // Chỉ giữ lại nếu là khối hướng dẫn / cảnh báo giới hạn demo / mô tả tiêu đề

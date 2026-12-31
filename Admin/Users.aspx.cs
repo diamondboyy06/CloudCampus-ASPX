@@ -35,6 +35,15 @@ namespace CloudCampus
             lblMsg.Text = HttpUtility.HtmlEncode(text);
         }
 
+        private static string EscapeLike(string value)
+        {
+            return value
+                .Replace("\\", "\\\\")
+                .Replace("%", "\\%")
+                .Replace("_", "\\_")
+                .Replace("[", "\\[");
+        }
+
         private void Bind()
         {
             var stats = DataAccess.Query(
@@ -69,14 +78,14 @@ namespace CloudCampus
 
                 if (parsedId > 0)
                 {
-                    where.Add("(u.UserId=@pid OR u.FullName LIKE '%' + @kw + '%' OR u.Email LIKE '%' + @kw + '%')");
+                    where.Add("(u.UserId=@pid OR u.FullName LIKE '%' + @kw + '%' ESCAPE '\\' OR u.Email LIKE '%' + @kw + '%' ESCAPE '\\')");
                     parms.Add(DataAccess.Param("@pid", parsedId));
-                    parms.Add(DataAccess.Param("@kw", kw));
+                    parms.Add(DataAccess.Param("@kw", EscapeLike(kw)));
                 }
                 else
                 {
-                    where.Add("(u.FullName LIKE '%' + @kw + '%' OR u.Email LIKE '%' + @kw + '%' OR EXISTS (SELECT 1 FROM VirtualMachines vm WHERE vm.UserId=u.UserId AND vm.IpAddress LIKE @kw + '%'))");
-                    parms.Add(DataAccess.Param("@kw", kw));
+                    where.Add("(u.FullName LIKE '%' + @kw + '%' ESCAPE '\\' OR u.Email LIKE '%' + @kw + '%' ESCAPE '\\' OR EXISTS (SELECT 1 FROM VirtualMachines vm WHERE vm.UserId=u.UserId AND vm.IpAddress LIKE @kw + '%' ESCAPE '\\'))");
+                    parms.Add(DataAccess.Param("@kw", EscapeLike(kw)));
                 }
             }
 
@@ -167,14 +176,85 @@ namespace CloudCampus
         protected void gv_RowCommand(object sender, GridViewCommandEventArgs e)
         {
             if (e.CommandName != "Toggle") return;
-            int targetId = Convert.ToInt32(e.CommandArgument);
+            int targetId;
+            if (!int.TryParse(Convert.ToString(e.CommandArgument), out targetId) || targetId <= 0)
+            {
+                ShowMsg("Mã người dùng không hợp lệ.", false);
+                return;
+            }
             if (targetId == AuthHelper.CurrentUserId.Value)
             {
                 ShowMsg("Không thể tự khóa tài khoản quản trị đang đăng nhập.", false);
                 return;
             }
-            DataAccess.Execute("UPDATE Users SET IsActive=1-IsActive WHERE UserId=@id",
-                DataAccess.Param("@id", targetId));
+
+            int rows = 0;
+            using (var conn = DataAccess.CreateConnection())
+            {
+                conn.Open();
+                using (var tx = conn.BeginTransaction())
+                {
+                    try
+                    {
+                        bool isActive = false;
+                        string roleName = null;
+                        using (var cmd = new SqlCommand(
+                            "SELECT u.IsActive, r.Name FROM Users u WITH (UPDLOCK) " +
+                            "JOIN Roles r ON r.RoleId=u.RoleId WHERE u.UserId=@id", conn, tx))
+                        {
+                            cmd.Parameters.AddWithValue("@id", targetId);
+                            using (var reader = cmd.ExecuteReader())
+                            {
+                                if (reader.Read())
+                                {
+                                    isActive = Convert.ToBoolean(reader["IsActive"]);
+                                    roleName = Convert.ToString(reader["Name"]);
+                                }
+                            }
+                        }
+                        if (roleName == null)
+                        {
+                            tx.Rollback();
+                            ShowMsg("Không tìm thấy tài khoản #" + targetId + ".", false);
+                            Bind();
+                            return;
+                        }
+                        if (isActive && string.Equals(roleName, Roles.Admin, StringComparison.OrdinalIgnoreCase))
+                        {
+                            using (var cmdCnt = new SqlCommand(
+                                "SELECT COUNT(*) FROM Users u WITH (UPDLOCK, HOLDLOCK) " +
+                                "JOIN Roles r ON r.RoleId=u.RoleId WHERE u.IsActive=1 AND r.Name='Admin'", conn, tx))
+                            {
+                                int activeAdmins = Convert.ToInt32(cmdCnt.ExecuteScalar());
+                                if (activeAdmins <= 1)
+                                {
+                                    tx.Rollback();
+                                    ShowMsg("Không thể khóa tài khoản Admin hoạt động cuối cùng của hệ thống.", false);
+                                    return;
+                                }
+                            }
+                        }
+                        using (var cmdUpd = new SqlCommand(
+                            "UPDATE Users SET IsActive=1-IsActive WHERE UserId=@id", conn, tx))
+                        {
+                            cmdUpd.Parameters.AddWithValue("@id", targetId);
+                            rows = cmdUpd.ExecuteNonQuery();
+                        }
+                        tx.Commit();
+                    }
+                    catch
+                    {
+                        try { tx.Rollback(); } catch { }
+                        throw;
+                    }
+                }
+            }
+            if (rows != 1)
+            {
+                ShowMsg("Không thể cập nhật trạng thái tài khoản #" + targetId + ".", false);
+                Bind();
+                return;
+            }
             AuditLog.Write("ToggleUser", targetId.ToString());
             ShowMsg("Đã cập nhật trạng thái tài khoản #" + targetId + ".", true);
             Bind();

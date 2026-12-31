@@ -39,7 +39,7 @@
             <span><asp:Label ID="lblGpu" runat="server" /> GPU</span>
         </div>
         <p class="term-prices" style="margin-top:14px">
-            Giá thuê: <b><asp:Label ID="lblPriceMonth" runat="server" /> đ/tháng</b> · <b><asp:Label ID="lblPriceHour" runat="server" /> đ/giờ</b>
+            Giá thuê: <b><asp:Label ID="lblPriceMonth" runat="server" /> <asp:Label ID="lblPriceUnit" runat="server" Text="đ/tháng" /></b> · <b><asp:Label ID="lblPriceHour" runat="server" /> đ/giờ</b>
         </p>
     </div>
 </div>
