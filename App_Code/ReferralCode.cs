@@ -1,4 +1,5 @@
 using System;
+using System.Globalization;
 
 namespace CloudCampus
 {
@@ -12,6 +13,8 @@ namespace CloudCampus
     {
         public static string ForUser(int userId)
         {
+            if (userId <= 0)
+                throw new ArgumentOutOfRangeException("userId", "UserId phải lớn hơn 0.");
             return "CC-" + userId.ToString("D6") + "-" + Checksum(userId).ToString("D2");
         }
 
@@ -22,9 +25,12 @@ namespace CloudCampus
             if (string.IsNullOrWhiteSpace(code)) return false;
             var parts = code.Trim().ToUpperInvariant().Split('-');
             if (parts.Length != 3 || parts[0] != "CC") return false;
+            if (parts[1].Length != 6 || parts[2].Length != 2) return false;
             int id, check;
-            if (!int.TryParse(parts[1], out id) || id <= 0) return false;
-            if (!int.TryParse(parts[2], out check)) return false;
+            if (!int.TryParse(parts[1], NumberStyles.None, CultureInfo.InvariantCulture, out id) || id <= 0)
+                return false;
+            if (!int.TryParse(parts[2], NumberStyles.None, CultureInfo.InvariantCulture, out check))
+                return false;
             if (check != Checksum(id)) return false;
             userId = id;
             return true;

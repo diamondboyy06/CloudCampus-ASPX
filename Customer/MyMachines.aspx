@@ -87,7 +87,7 @@
                             Enabled='<%# Convert.ToString(Eval("Status")) != "Cancelled" && Convert.ToString(Eval("Status")) != "Running" %>' />
                         <asp:Button runat="server" Text="Tắt" CssClass="btn secondary btn-sm" CommandName="Stop" CommandArgument='<%# Eval("VmId") %>'
                             Enabled='<%# Convert.ToString(Eval("Status")) == "Running" %>' />
-                        <asp:Button runat="server" Text="Gia hạn 1T" CssClass="btn btn-sm" CommandName="Renew" CommandArgument='<%# Eval("VmId") %>'
+                        <asp:Button runat="server" Text='<%# FormatRenewButtonText(Eval("BillingCycle")) %>' CssClass="btn btn-sm" CommandName="Renew" CommandArgument='<%# Eval("VmId") %>'
                             Enabled='<%# Convert.ToString(Eval("Status")) != "Cancelled" %>' />
                         <asp:Button runat="server" Text="Hủy" CssClass="btn danger btn-sm" CommandName="Cancel" CommandArgument='<%# Eval("VmId") %>'
                             Enabled='<%# Convert.ToString(Eval("Status")) != "Cancelled" %>'

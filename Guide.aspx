@@ -20,9 +20,9 @@ chia sẻ thông tin đăng nhập cho người khác.</p></div>
 <p><code>ssh cloudcampus@&lt;IP-máy-của-bạn&gt;</code></p>
 <p>Ưu tiên đăng nhập bằng khóa SSH thay cho mật khẩu: tạo cặp khóa trên máy
 cá nhân, thêm khóa công khai vào <code>~/.ssh/authorized_keys</code> trên
-máy ảo, rồi tắt đăng nhập mật khẩu nếu không cần. Trang
-<a href="/Customer/Console.aspx">Console</a> trong CloudCampus là bản mô
-phỏng để xem thông tin máy và lệnh mẫu, không thay thế SSH thật.</p></div>
+máy ảo, rồi tắt đăng nhập mật khẩu nếu không cần. Vào
+<a href="/Customer/MyMachines.aspx">Máy của tôi</a> rồi mở Console của từng
+máy để xem thông tin và lệnh mẫu (bản mô phỏng, không thay thế SSH thật).</p></div>
 
 <div class="card"><h3>3. Lưu trữ bền vững NAS</h3>
 <p>Dữ liệu trên đĩa máy ảo sẽ mất khi hủy/xóa máy. Hãy lưu dataset, mã nguồn
@@ -35,9 +35,9 @@ trên Ubuntu gắn tại <code>/mnt/nas</code>. Thuê máy mới vẫn truy cậ
 <div class="card"><h3>4. Nạp ví và gia hạn</h3>
 <p>Vào <a href="/Customer/Wallet.aspx">Ví</a> để nạp tiền (bản demo là nạp mô
 phỏng, có nút nạp nhanh theo mệnh giá) và xem lịch sử giao dịch. Tiền thuê
-và gia hạn máy trừ vào ví; máy tới hạn được <strong>tự động gia hạn trừ
-ví</strong> cho tới khi bạn hủy máy, vì vậy hãy giữ đủ số dư hoặc hủy máy
-nếu không còn dùng. Hủy máy được hoàn phần thời gian chưa sử dụng vào ví.</p></div>
+và gia hạn máy trừ vào ví; hệ thống <strong>không tự động gia hạn</strong>,
+bạn cần chủ động gia hạn tại trang <a href="/Customer/MyMachines.aspx">Máy của tôi</a>
+trước khi hết hạn để tránh gián đoạn. Hủy máy được hoàn phần thời gian chưa sử dụng vào ví.</p></div>
 
 <div class="card"><h3>5. Snapshot và ứng dụng một chạm</h3>
 <p>Trước khi cài đặt lớn hoặc nộp đồ án, tạo

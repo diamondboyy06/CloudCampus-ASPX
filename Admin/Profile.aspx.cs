@@ -45,9 +45,14 @@ namespace CloudCampus
         {
             var name = txtFullName.Text.Trim();
             var phone = txtPhone.Text.Trim();
-            if (name.Length < 2)
+            if (name.Length < 2 || name.Length > 100)
             {
-                ShowMsg("Họ tên phải có ít nhất 2 ký tự.", false);
+                ShowMsg("Họ tên phải từ 2 đến 100 ký tự.", false);
+                return;
+            }
+            if (phone.Length > 20)
+            {
+                ShowMsg("Số điện thoại không được vượt quá 20 ký tự.", false);
                 return;
             }
             int uid = AuthHelper.CurrentUserId.Value;
@@ -56,7 +61,7 @@ namespace CloudCampus
                 DataAccess.Param("@name", name),
                 DataAccess.Param("@phone", phone.Length == 0 ? (object)DBNull.Value : phone),
                 DataAccess.Param("@id", uid));
-            Session["FullName"] = name;
+            Session["UserName"] = name;
             AuditLog.Write("UpdateProfile", "Admin " + EntityCode.CustomerCode(uid));
             ShowMsg("Đã cập nhật hồ sơ cá nhân.", true);
             Bind();

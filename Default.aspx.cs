@@ -15,6 +15,15 @@ namespace CloudCampus
             phLanding.Visible = !loggedIn;
             phWorkspace.Visible = loggedIn;
 
+            if (string.Equals(Request.QueryString["error"], "forbidden", StringComparison.OrdinalIgnoreCase))
+            {
+                string forbiddenMsg = HttpUtility.HtmlEncode("Bạn không có quyền truy cập trang vừa rồi. Vui lòng đăng nhập bằng tài khoản phù hợp hoặc quay về trang chủ.");
+                lblForbiddenWs.Text = forbiddenMsg;
+                lblForbiddenWs.Visible = loggedIn;
+                lblForbiddenLanding.Text = forbiddenMsg;
+                lblForbiddenLanding.Visible = !loggedIn;
+            }
+
             if (loggedIn)
             {
                 BindWorkspace();
@@ -170,16 +179,22 @@ namespace CloudCampus
             return HttpUtility.HtmlEncode(string.Join(" · ", parts));
         }
 
-        // GPU tính theo giờ là chính; gói khác theo tháng, kèm giá giờ nếu có.
+        // GPU tính theo giờ là chính; gói khác hiển thị giá sau Sale và đúng đơn vị năm/tháng.
         protected string PriceText(object dataItem)
         {
             var row = (DataRowView)dataItem;
             decimal perHour = Convert.ToDecimal(row["PricePerHour"]);
-            decimal perMonth = Convert.ToDecimal(row["PricePerMonth"]);
+            decimal original = Convert.ToDecimal(row["PricePerMonth"]);
+            int sale = row.Row.Table.Columns.Contains("SalePercent") ? PlanPricing.ClampSale(row["SalePercent"]) : 0;
+            string cycle = row.Row.Table.Columns.Contains("BillingCycle") ? PlanPricing.NormalizeCycle(row["BillingCycle"]) : "Monthly";
+            decimal effective = PlanPricing.EffectivePrice(original, sale);
+            string unit = cycle == "Yearly" ? "năm" : "tháng";
             string category = Convert.ToString(row["Category"]);
             if (category == "GPU" && perHour > 0)
                 return string.Format("{0:N0}₫ <small>/ giờ</small>", perHour);
-            string text = string.Format("{0:N0}₫ <small>/ tháng</small>", perMonth);
+            string text = string.Format("{0:N0}₫ <small>/ {1}</small>", effective, unit);
+            if (sale > 0)
+                text += string.Format(" <small style=\"text-decoration:line-through;opacity:.7\">{0:N0}₫</small>", original);
             if (perHour > 0)
                 text += string.Format("<br /><small>hoặc {0:N0}₫/giờ</small>", perHour);
             return text;

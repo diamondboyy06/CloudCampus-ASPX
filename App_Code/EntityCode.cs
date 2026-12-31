@@ -23,51 +23,62 @@ namespace CloudCampus
 
         public static string CustomerCode(int userId)
         {
+            if (userId <= 0) return string.Empty;
             return string.Format("KH-{0:D6}-{1:D2}", userId, Checksum(userId, 31L, 17L));
         }
 
         public static string PlanCode(object planIdObj)
         {
-            int id = ToInt(planIdObj);
+            int id;
+            if (!TryToPositiveInt(planIdObj, out id)) return string.Empty;
             return string.Format("GOI-{0:D6}-{1:D2}", id, Checksum(id, 37L, 13L));
         }
 
         public static string NodeCode(object nodeIdObj)
         {
-            int id = ToInt(nodeIdObj);
+            int id;
+            if (!TryToPositiveInt(nodeIdObj, out id)) return string.Empty;
             return string.Format("ND-{0:D6}-{1:D2}", id, Checksum(id, 43L, 11L));
         }
 
         public static string CouponCode(object couponIdObj)
         {
-            int id = ToInt(couponIdObj);
+            int id;
+            if (!TryToPositiveInt(couponIdObj, out id)) return string.Empty;
             return string.Format("KM-{0:D6}-{1:D2}", id, Checksum(id, 47L, 29L));
         }
 
         public static string TicketCode(object ticketIdObj)
         {
-            int id = ToInt(ticketIdObj);
+            int id;
+            if (!TryToPositiveInt(ticketIdObj, out id)) return string.Empty;
             return string.Format("TK-{0:D6}-{1:D2}", id, Checksum(id, 59L, 31L));
         }
 
         public static string MachineCode(object vmIdObj, object startAtObj)
         {
-            int id = ToInt(vmIdObj);
-            DateTime dt = ToDate(startAtObj);
+            int id;
+            DateTime dt;
+            if (!TryToPositiveInt(vmIdObj, out id) || !TryToDate(startAtObj, out dt))
+                return string.Empty;
             return string.Format("VM-{0:yyyyMMdd}-{1:D6}-{2:D2}", dt, id, Checksum(id, 41L, 23L));
         }
 
         public static string OrderCode(object invoiceIdObj, object createdAtObj)
         {
-            int id = ToInt(invoiceIdObj);
-            DateTime dt = ToDate(createdAtObj);
+            int id;
+            DateTime dt;
+            if (!TryToPositiveInt(invoiceIdObj, out id) || !TryToDate(createdAtObj, out dt))
+                return string.Empty;
             return string.Format("DH-{0:yyyyMMdd}-{1:D6}-{2:D2}", dt, id, Checksum(id, 53L, 29L));
         }
 
         public static string TransactionCode(object txIdObj, object createdAtObj)
         {
-            int id = ToInt(txIdObj);
-            DateTime dt = ToDate(createdAtObj);
+            int id;
+            DateTime dt;
+            if (!TryToPositiveInt(txIdObj, out id) || !TryToDate(createdAtObj, out dt))
+                return string.Empty;
             return string.Format("GD-{0:yyyyMMdd}-{1:D6}-{2:D2}", dt, id, Checksum(id, 61L, 19L));
         }
 
@@ -101,14 +112,26 @@ namespace CloudCampus
             return (int)((Math.Abs((long)id) * multiplier + offset) % 97L);
         }
 
-        private static int ToInt(object val)
+        private static bool TryToPositiveInt(object val, out int id)
         {
-            return val == null || val == DBNull.Value ? 0 : Convert.ToInt32(val);
+            id = 0;
+            if (val == null || val == DBNull.Value) return false;
+            int parsed;
+            if (!int.TryParse(Convert.ToString(val), out parsed) || parsed <= 0) return false;
+            id = parsed;
+            return true;
         }
 
-        private static DateTime ToDate(object val)
+        private static bool TryToDate(object val, out DateTime dt)
         {
-            return val == null || val == DBNull.Value ? DateTime.Now : Convert.ToDateTime(val);
+            dt = DateTime.MinValue;
+            if (val == null || val == DBNull.Value) return false;
+            if (val is DateTime)
+            {
+                dt = (DateTime)val;
+                return true;
+            }
+            return DateTime.TryParse(Convert.ToString(val), out dt);
         }
     }
 }

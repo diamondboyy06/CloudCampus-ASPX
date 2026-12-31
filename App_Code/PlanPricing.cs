@@ -7,14 +7,17 @@ namespace CloudCampus
     // Bài học EZYCLOUDX: trạng thái slot + giá theo kỳ dài.
     public static class PlanPricing
     {
-        // Cột HasSlot: tổng tài nguyên trống của các Node đang active
-        // có đủ cho cấu hình gói hay không (1 = còn slot).
+        // Cột HasSlot: tồn tại ít nhất một Node đang active có đủ
+        // CPU/RAM/SSD/GPU trống cho cấu hình gói hay không (1 = còn slot),
+        // khớp với logic cấp phát trên một Node duy nhất.
         public const string SlotColumn =
-            ", CASE WHEN (SELECT ISNULL(SUM(CpuTotal-CpuUsed),0) FROM Nodes WHERE IsActive=1) >= Plans.CpuCores " +
-            "AND (SELECT ISNULL(SUM(RamTotalGb-RamUsedGb),0) FROM Nodes WHERE IsActive=1) >= Plans.RamGb " +
-            "AND (SELECT ISNULL(SUM(SsdTotalGb-SsdUsedGb),0) FROM Nodes WHERE IsActive=1) >= Plans.SsdGb " +
-            "AND (SELECT ISNULL(SUM(GpuTotal-GpuUsed),0) FROM Nodes WHERE IsActive=1) >= Plans.GpuCount " +
-            "THEN 1 ELSE 0 END AS HasSlot ";
+            ", CASE WHEN EXISTS (" +
+            "SELECT 1 FROM Nodes n WHERE n.IsActive=1 " +
+            "AND n.CpuTotal-n.CpuUsed>=Plans.CpuCores " +
+            "AND n.RamTotalGb-n.RamUsedGb>=Plans.RamGb " +
+            "AND n.SsdTotalGb-n.SsdUsedGb>=Plans.SsdGb " +
+            "AND n.GpuTotal-n.GpuUsed>=Plans.GpuCount" +
+            ") THEN 1 ELSE 0 END AS HasSlot ";
 
         public static bool HasSlot(object dataItem)
         {
@@ -37,6 +40,21 @@ namespace CloudCampus
         {
             var value = SystemSettings.GetInt(key, defaultPercent);
             return Math.Max(0, Math.Min(90, value));
+        }
+
+        public static int GetTermDiscountPercent(int months)
+        {
+            if (months >= 12) return TermDiscount(SystemSettings.TermDiscount12M, 15);
+            if (months >= 6) return TermDiscount(SystemSettings.TermDiscount6M, 10);
+            if (months >= 3) return TermDiscount(SystemSettings.TermDiscount3M, 5);
+            return 0;
+        }
+
+        public static int GetTermDiscountPercent(int months, string billingCycle)
+        {
+            if (string.Equals(NormalizeCycle(billingCycle), "Yearly", StringComparison.OrdinalIgnoreCase))
+                return 0;
+            return GetTermDiscountPercent(months);
         }
 
         public static string NormalizeCycle(object value)
@@ -113,19 +131,13 @@ namespace CloudCampus
             }
 
             int[] months = { 1, 3, 6, 12 };
-            int[] discounts =
-            {
-                0,
-                TermDiscount(SystemSettings.TermDiscount3M, 5),
-                TermDiscount(SystemSettings.TermDiscount6M, 10),
-                TermDiscount(SystemSettings.TermDiscount12M, 15)
-            };
             var parts = new System.Collections.Generic.List<string>();
             for (int i = 0; i < months.Length; i++)
             {
-                decimal total = Math.Round(unitPrice * months[i] * (100 - discounts[i]) / 100m);
+                int disc = GetTermDiscountPercent(months[i], cycle);
+                decimal total = Math.Round(unitPrice * months[i] * (100 - disc) / 100m, 0);
                 string label = months[i] + " tháng: <b>" + total.ToString("N0") + " đ</b>";
-                if (discounts[i] > 0) label += " (giảm " + discounts[i] + "%)";
+                if (disc > 0) label += " (giảm " + disc + "%)";
                 parts.Add(label);
             }
             return (sale > 0 ? "Giá theo kỳ (đã áp Sale -" + sale + "%):<br />" : "Giá theo kỳ (giảm mô phỏng):<br />")

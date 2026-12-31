@@ -234,7 +234,7 @@ namespace CloudCampus
                 "UPDATE fr SET fr.Port=@port, fr.Protocol=@protocol, " +
                 "fr.[Action]=@action, fr.SourceIp=@sourceIp " +
                 "FROM FirewallRules fr JOIN VirtualMachines vm ON vm.VmId=fr.VmId " +
-                "WHERE fr.Id=@id AND fr.VmId=@vm AND vm.UserId=@uid " +
+                "WHERE fr.Id=@id AND fr.VmId=@vm AND vm.UserId=@uid AND fr.IsActive=1 " +
                 "AND vm.Status<>'Cancelled'",
                 DataAccess.Param("@port", port),
                 DataAccess.Param("@protocol", protocol),
@@ -278,7 +278,7 @@ namespace CloudCampus
                 "SELECT fr.Id, fr.Port, fr.Protocol, fr.[Action] AS [Action], " +
                 "fr.SourceIp, vm.Status FROM FirewallRules fr " +
                 "JOIN VirtualMachines vm ON vm.VmId=fr.VmId " +
-                "WHERE fr.Id=@id AND fr.VmId=@vm AND vm.UserId=@uid",
+                "WHERE fr.Id=@id AND fr.VmId=@vm AND vm.UserId=@uid AND fr.IsActive=1",
                 DataAccess.Param("@id", ruleId),
                 DataAccess.Param("@vm", VmId),
                 DataAccess.Param("@uid", AuthHelper.CurrentUserId.Value));
@@ -317,7 +317,7 @@ namespace CloudCampus
             var rows = DataAccess.Query(
                 "SELECT fr.Port, fr.Protocol, fr.[Action] AS [Action], fr.SourceIp " +
                 "FROM FirewallRules fr JOIN VirtualMachines vm ON vm.VmId=fr.VmId " +
-                "WHERE fr.Id=@id AND fr.VmId=@vm AND vm.UserId=@uid",
+                "WHERE fr.Id=@id AND fr.VmId=@vm AND vm.UserId=@uid AND fr.IsActive=1",
                 DataAccess.Param("@id", ruleId),
                 DataAccess.Param("@vm", VmId),
                 DataAccess.Param("@uid", AuthHelper.CurrentUserId.Value));
@@ -401,7 +401,7 @@ namespace CloudCampus
                     return false;
             }
 
-            if (!TryNormalizeSourceIp(txtSourceIp.Text, out sourceIp))
+            if (!TryNormalizeSourceIp(txtSourceIp.Text.Trim(), out sourceIp))
             {
                 error = "IP nguồn không hợp lệ: hãy nhập IPv4 hoặc IPv4/CIDR, " +
                         "ví dụ 0.0.0.0/0 hoặc 203.0.113.10/32 " +

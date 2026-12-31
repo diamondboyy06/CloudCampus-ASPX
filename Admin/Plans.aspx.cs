@@ -64,9 +64,17 @@ namespace CloudCampus
             return int.TryParse(Convert.ToString(value), out result) && result >= 0;
         }
 
-        private static bool TryNonNegativeDecimal(object value, out decimal result)
+        private static bool TryNonNegativeVnd(object value, out decimal result)
         {
-            return decimal.TryParse(Convert.ToString(value), System.Globalization.NumberStyles.Number, System.Globalization.CultureInfo.InvariantCulture, out result) && result >= 0;
+            result = 0m;
+            long vnd;
+            string s = Convert.ToString(value);
+            if (s == null) return false;
+            s = s.Trim();
+            if (!long.TryParse(s, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out vnd))
+                return false;
+            result = vnd;
+            return true;
         }
 
         private static bool TrySalePercent(object value, out int pct)
@@ -107,9 +115,9 @@ namespace CloudCampus
 
                 decimal price;
                 int sale;
-                if (!TryNonNegativeDecimal(txtPrice.Text.Trim(), out price))
+                if (!TryNonNegativeVnd(txtPrice.Text.Trim(), out price))
                 {
-                    ShowMsg("Gói #" + planId + ": Giá gốc không hợp lệ.", false);
+                    ShowMsg("Gói #" + planId + ": Giá gốc phải là số nguyên VND không âm (không dùng dấu chấm/phẩy như 199.000).", false);
                     return;
                 }
                 if (!TrySalePercent(txtSale.Text.Trim(), out sale))
@@ -141,7 +149,13 @@ namespace CloudCampus
                                 cmd.Parameters.AddWithValue("@Status", u.Item5);
                                 cmd.Parameters.AddWithValue("@Active", u.Item6);
                                 cmd.Parameters.AddWithValue("@id", u.Item1);
-                                cmd.ExecuteNonQuery();
+                                if (cmd.ExecuteNonQuery() != 1)
+                                {
+                                    tx.Rollback();
+                                    ShowMsg("Gói #" + u.Item1 + " không còn tồn tại; chưa lưu thay đổi nào.", false);
+                                    Bind();
+                                    return;
+                                }
                             }
                         }
                         tx.Commit();

@@ -325,8 +325,12 @@ namespace CloudCampus
             string phone = txtPhone.Text.Trim();
             if (fullName.Length < 2 || fullName.Length > 100)
             { ShowMsg("Họ tên phải từ 2 đến 100 ký tự.", false); return; }
-            if (phone.Length > 0 && !Regex.IsMatch(phone, @"^\+?[0-9 ]{9,15}$"))
-            { ShowMsg("Số điện thoại chưa đúng định dạng (9-15 chữ số).", false); return; }
+            if (phone.Length > 0)
+            {
+                string phoneDigits = phone.Replace(" ", "");
+                if (phone.Length > 20 || !Regex.IsMatch(phone, @"^\+?[0-9 ]+$") || !Regex.IsMatch(phoneDigits, @"^\+?[0-9]{9,15}$"))
+                { ShowMsg("Số điện thoại chưa đúng định dạng (9-15 chữ số).", false); return; }
+            }
 
             int changed = DataAccess.Execute(
                 "UPDATE Users SET FullName=@name, Phone=@phone WHERE UserId=@uid",

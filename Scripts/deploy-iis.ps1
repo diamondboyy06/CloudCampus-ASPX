@@ -4,7 +4,7 @@
 .DESCRIPTION
     1. Biên dịch kiểm chứng bằng aspnet_compiler.exe.
     2. Chạy Database\CloudCampus.sql (idempotent) lên SQL Server và
-       assert bảng đối chiếu cuối script đủ 16 dòng OK.
+       assert bảng đối chiếu cuối script đủ 18 dòng OK.
     3. Copy mã nguồn vào thư mục IIS (mặc định C:\inetpub\CloudCampus),
        cập nhật Web.config đích: connection string theo -SqlServer /
        -SqlDatabase (Integrated Security, hoặc SQL authentication nếu
@@ -55,25 +55,30 @@ if ($LASTEXITCODE -ne 0) { throw "Biên dịch thất bại (exit $LASTEXITCODE)
 
 Write-Host "=== [2/5] Khởi tạo / Nâng cấp Database (Idempotent) ===" -ForegroundColor Cyan
 $sqlFile = Join-Path $RepoRoot "Database\CloudCampus.sql"
-$sqlOutput = Invoke-SqlCmdChecked -What "Chạy CloudCampus.sql" -Arguments (@("-S", $SqlServer) + $sqlAuthArgs + @("-i", $sqlFile, "-b", "-W"))
+$sqlOutput = Invoke-SqlCmdChecked -What "Chạy CloudCampus.sql" -Arguments (@("-S", $SqlServer) + $sqlAuthArgs + @("-f", "65001", "-i", $sqlFile, "-b", "-W"))
 $okCount = [regex]::Matches($sqlOutput, "(?m)^\s*\w+\s+OK\s*$").Count
-if ($sqlOutput -match "THIẾU" -or $okCount -ne 16) {
+if ($sqlOutput -match "THIẾU" -or $okCount -ne 18) {
     Write-Host $sqlOutput
-    throw "Đối chiếu database không đạt: $okCount/16 dòng OK (cần đúng 16, không dòng THIẾU)."
+    throw "Đối chiếu database không đạt: $okCount/18 dòng OK (cần đúng 18, không dòng THIẾU)."
 }
-Write-Host "Database OK: 16/16 bảng."
+Write-Host "Database OK: 18/18 bảng."
 
 Write-Host "=== [3/5] Đồng bộ mã nguồn tới $TargetPath ===" -ForegroundColor Cyan
 New-Item -ItemType Directory -Path $TargetPath -Force | Out-Null
-robocopy $RepoRoot $TargetPath /MIR /XD .git .github .vs docs Database /XF *.log .env .env.example Dockerfile docker-compose.yml README.md | Out-Null
+# Giữ lại Uploads (tránh mất file người dùng khi re-deploy) và loại bỏ *.ps1 (nhưng giữ Scripts\cloudcampus-ui.js)
+robocopy $RepoRoot $TargetPath /MIR /XD .git .github .vs docs Database Uploads /XF *.log .env .env.example Dockerfile docker-compose.yml README.md *.ps1 | Out-Null
 if ($LASTEXITCODE -ge 8) { throw "Robocopy thất bại (exit $LASTEXITCODE)." }
 New-Item -ItemType Directory -Path (Join-Path $TargetPath "Uploads") -Force | Out-Null
+$srcUploadsCfg = Join-Path $RepoRoot "Uploads\Web.config"
+if (Test-Path $srcUploadsCfg) {
+    Copy-Item -Path $srcUploadsCfg -Destination (Join-Path $TargetPath "Uploads\Web.config") -Force
+}
 icacls (Join-Path $TargetPath "Uploads") /grant "IIS_IUSRS:(OI)(CI)M" /T | Out-Null
 
 # Cập nhật Web.config ĐÍCH (không sửa Web.config trong repo/dev):
 # connection string theo -SqlServer và tắt debug cho production.
 $targetWebConfig = Join-Path $TargetPath "Web.config"
-[xml]$webConfig = Get-Content $targetWebConfig -Raw
+[xml]$webConfig = Get-Content $targetWebConfig -Raw -Encoding UTF8
 if ($SqlUser) {
     $connectionString = "Data Source=$SqlServer;Initial Catalog=$SqlDatabase;User ID=$SqlUser;Password=$SqlPassword;TrustServerCertificate=True"
 } else {
@@ -118,7 +123,7 @@ ALTER ROLE db_datawriter ADD MEMBER [$appPoolIdentity];
     $grantFile = Join-Path $env:TEMP "cloudcampus-grant-apppool.sql"
     Set-Content -Path $grantFile -Value $grantSql -Encoding UTF8
     try {
-        Invoke-SqlCmdChecked -What "Cấp quyền SQL cho $appPoolIdentity" -Arguments (@("-S", $SqlServer) + $sqlAuthArgs + @("-b", "-i", $grantFile)) | Out-Null
+        Invoke-SqlCmdChecked -What "Cấp quyền SQL cho $appPoolIdentity" -Arguments (@("-S", $SqlServer) + $sqlAuthArgs + @("-f", "65001", "-b", "-i", $grantFile)) | Out-Null
         Write-Host "Đã cấp quyền db_datareader/db_datawriter cho $appPoolIdentity trên $SqlDatabase."
     } finally {
         Remove-Item $grantFile -Force -ErrorAction SilentlyContinue

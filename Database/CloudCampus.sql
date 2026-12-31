@@ -556,25 +556,13 @@ WHERE NOT EXISTS (SELECT 1 FROM Coupons WHERE Code = 'SINHVIEN20');
 
 INSERT INTO Coupons(Code, DiscountPercent, PlanId, MaxUses, ExpiresAt)
 SELECT 'GPU10', 10, p.PlanId, 50, DATEADD(MONTH, 1, GETDATE())
-FROM Plans p WHERE p.Name = N'GPU Train AI T4'
-  AND NOT EXISTS (SELECT 1 FROM Coupons WHERE Code = 'GPU10');
+FROM (SELECT TOP 1 PlanId FROM Plans WHERE Name = N'GPU Train AI T4' ORDER BY PlanId) p
+WHERE NOT EXISTS (SELECT 1 FROM Coupons WHERE Code = 'GPU10');
 GO
 
-/* ---------- Đối chiếu đủ 16 bảng ---------- */
-SELECT t.TableName,
-       CASE WHEN OBJECT_ID('dbo.' + t.TableName, 'U') IS NOT NULL
-            THEN N'OK' ELSE N'THIẾU' END AS TrangThai
-FROM (VALUES
-    ('Roles'), ('Users'), ('ApiKeys'), ('Plans'), ('Nodes'), ('Wallets'),
-    ('VirtualMachines'), ('Snapshots'), ('FirewallRules'), ('Settings'),
-    ('Transactions'), ('Invoices'), ('Coupons'), ('UsageLogs'),
-    ('SupportTickets'), ('AuditLogs')
-) AS t(TableName);
-GO
-PRINT N'CloudCampus database sẵn sàng (script idempotent, chạy lại không xóa dữ liệu).';
-
-GO
 -- Index tối ưu quy mô 10.000+ người dùng (idempotent)
+SET ANSI_NULLS ON;
+SET QUOTED_IDENTIFIER ON;
 IF OBJECT_ID('dbo.Users', 'U') IS NOT NULL AND NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name='IX_Users_LastSeenAt' AND object_id=OBJECT_ID('dbo.Users'))
     CREATE INDEX IX_Users_LastSeenAt ON dbo.Users(LastSeenAt DESC) INCLUDE (IsActive, RoleId);
 IF OBJECT_ID('dbo.VirtualMachines', 'U') IS NOT NULL AND NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name='IX_VirtualMachines_Status_ExpireAt' AND object_id=OBJECT_ID('dbo.VirtualMachines'))
@@ -640,4 +628,18 @@ IF OBJECT_ID('dbo.ChatThreads', 'U') IS NOT NULL AND NOT EXISTS (SELECT 1 FROM s
     CREATE INDEX IX_ChatThreads_Customer ON dbo.ChatThreads(CustomerUserId, UpdatedAt DESC);
 IF OBJECT_ID('dbo.ChatMessages', 'U') IS NOT NULL AND NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name='IX_ChatMessages_ThreadId' AND object_id=OBJECT_ID('dbo.ChatMessages'))
     CREATE INDEX IX_ChatMessages_ThreadId ON dbo.ChatMessages(ThreadId, MessageId ASC);
+GO
+
+/* ---------- Đối chiếu đủ 18 bảng ---------- */
+SELECT t.TableName,
+       CASE WHEN OBJECT_ID('dbo.' + t.TableName, 'U') IS NOT NULL
+            THEN N'OK' ELSE N'THIẾU' END AS TrangThai
+FROM (VALUES
+    ('Roles'), ('Users'), ('ApiKeys'), ('Plans'), ('Nodes'), ('Wallets'),
+    ('VirtualMachines'), ('Snapshots'), ('FirewallRules'), ('Settings'),
+    ('Transactions'), ('Invoices'), ('Coupons'), ('UsageLogs'),
+    ('SupportTickets'), ('AuditLogs'), ('ChatThreads'), ('ChatMessages')
+) AS t(TableName);
+GO
+PRINT N'CloudCampus database sẵn sàng (18/18 bảng, script idempotent, chạy lại không xóa dữ liệu).';
 GO

@@ -67,6 +67,7 @@ namespace CloudCampus
         protected void btnSaveAll_Click(object sender, EventArgs e)
         {
             var updates = new System.Collections.Generic.List<Tuple<int, string, string, int, int, int, int, Tuple<bool>>>();
+            var seenNames = new System.Collections.Generic.HashSet<string>(StringComparer.OrdinalIgnoreCase);
             foreach (GridViewRow row in gv.Rows)
             {
                 if (row.RowType != DataControlRowType.DataRow) continue;
@@ -74,13 +75,18 @@ namespace CloudCampus
                 var name = ((TextBox)row.FindControl("txtName")).Text.Trim();
                 var location = ((TextBox)row.FindControl("txtLocation")).Text.Trim();
                 int cpu, ram, ssd, gpu;
-                if (name.Length == 0 ||
+                if (name.Length == 0 || name.Length > 100 || location.Length > 100 ||
                     !TryNonNegativeInt(((TextBox)row.FindControl("txtCpuTotal")).Text.Trim(), out cpu) ||
                     !TryNonNegativeInt(((TextBox)row.FindControl("txtRamTotal")).Text.Trim(), out ram) ||
                     !TryNonNegativeInt(((TextBox)row.FindControl("txtSsdTotal")).Text.Trim(), out ssd) ||
                     !TryNonNegativeInt(((TextBox)row.FindControl("txtGpuTotal")).Text.Trim(), out gpu))
                 {
-                    ShowMsg("Node #" + nodeId + ": tên không được rỗng và các tổng tài nguyên phải không âm.", false);
+                    ShowMsg("Node #" + nodeId + ": tên/vị trí tối đa 100 ký tự và các tổng tài nguyên phải không âm.", false);
+                    return;
+                }
+                if (!seenNames.Add(name))
+                {
+                    ShowMsg("Tên node \"" + name + "\" bị trùng trong danh sách chỉnh sửa.", false);
                     return;
                 }
 
@@ -136,6 +142,18 @@ namespace CloudCampus
                                     }
                                 }
                             }
+                            using (var cmdDup = new System.Data.SqlClient.SqlCommand(
+                                "SELECT COUNT(*) FROM Nodes WITH (UPDLOCK, HOLDLOCK) WHERE Name=@Name AND NodeId<>@id", conn, tx))
+                            {
+                                cmdDup.Parameters.AddWithValue("@Name", u.Item2);
+                                cmdDup.Parameters.AddWithValue("@id", u.Item1);
+                                if (Convert.ToInt32(cmdDup.ExecuteScalar()) > 0)
+                                {
+                                    tx.Rollback();
+                                    ShowMsg("Node #" + u.Item1 + ": tên node \"" + u.Item2 + "\" đã tồn tại.", false);
+                                    return;
+                                }
+                            }
                             using (var cmdUpd = new System.Data.SqlClient.SqlCommand(
                                 "UPDATE Nodes SET Name=@Name, Location=@Location, CpuTotal=@CpuTotal, RamTotalGb=@RamTotalGb, " +
                                 "SsdTotalGb=@SsdTotalGb, GpuTotal=@GpuTotal, IsActive=@IsActive WHERE NodeId=@id", conn, tx))
@@ -148,7 +166,13 @@ namespace CloudCampus
                                 cmdUpd.Parameters.AddWithValue("@GpuTotal", u.Item7);
                                 cmdUpd.Parameters.AddWithValue("@IsActive", u.Rest.Item1);
                                 cmdUpd.Parameters.AddWithValue("@id", u.Item1);
-                                cmdUpd.ExecuteNonQuery();
+                                if (cmdUpd.ExecuteNonQuery() != 1)
+                                {
+                                    tx.Rollback();
+                                    ShowMsg("Node #" + u.Item1 + " không thể cập nhật; chưa lưu thay đổi nào.", false);
+                                    Bind();
+                                    return;
+                                }
                             }
                         }
                         tx.Commit();

@@ -20,26 +20,38 @@ namespace CloudCampus
         {
             get
             {
-                var v = HttpContext.Current.Session["UserId"];
+                var ctx = HttpContext.Current;
+                if (ctx == null || ctx.Session == null) return null;
+                var v = ctx.Session["UserId"];
                 return v == null ? (int?)null : Convert.ToInt32(v);
             }
         }
 
         public static string CurrentRole
         {
-            get { return HttpContext.Current.Session["Role"] as string; }
+            get
+            {
+                var ctx = HttpContext.Current;
+                return (ctx != null && ctx.Session != null) ? ctx.Session["Role"] as string : null;
+            }
         }
 
         public static string CurrentUserName
         {
-            get { return HttpContext.Current.Session["UserName"] as string; }
+            get
+            {
+                var ctx = HttpContext.Current;
+                return (ctx != null && ctx.Session != null) ? ctx.Session["UserName"] as string : null;
+            }
         }
 
         public static bool IsLoggedIn { get { return CurrentUserId.HasValue; } }
 
         public static void SignIn(int userId, string userName, string role)
         {
-            var session = HttpContext.Current.Session;
+            var ctx = HttpContext.Current;
+            if (ctx == null || ctx.Session == null) return;
+            var session = ctx.Session;
             session.Clear();
             session["UserId"] = userId;
             session["UserName"] = userName;
@@ -48,29 +60,62 @@ namespace CloudCampus
 
         public static void SignOut()
         {
-            HttpContext.Current.Session.Clear();
-            HttpContext.Current.Session.Abandon();
+            var ctx = HttpContext.Current;
+            if (ctx == null || ctx.Session == null) return;
+            ctx.Session.Clear();
+            ctx.Session.Abandon();
         }
 
-        /// <summary>Gọi ở Page_Load của mọi trang cần quyền. Sai quyền thì chuyển hướng.</summary>
+        /// <summary>Gọi ở Page_Load của mọi trang cần quyền. Sai quyền hoặc tài khoản bị khóa thì chuyển hướng.</summary>
         public static void RequireRole(params string[] allowedRoles)
         {
             var ctx = HttpContext.Current;
-            if (!IsLoggedIn)
+            if (ctx == null || ctx.Session == null) return;
+            var userId = CurrentUserId;
+            if (!userId.HasValue)
             {
                 ctx.Response.Redirect("~/Account/Login.aspx?returnUrl=" +
                     HttpUtility.UrlEncode(ctx.Request.RawUrl), true);
                 return;
             }
-            foreach (var role in allowedRoles)
-                if (string.Equals(role, CurrentRole, StringComparison.OrdinalIgnoreCase)) return;
+
+            string dbRole = null;
+            bool isActive = false;
+            var dt = DataAccess.Query(
+                "SELECT u.IsActive, r.Name AS RoleName " +
+                "FROM Users u JOIN Roles r ON r.RoleId=u.RoleId " +
+                "WHERE u.UserId=@uid",
+                DataAccess.Param("@uid", userId.Value));
+            if (dt.Rows.Count == 1)
+            {
+                isActive = dt.Rows[0]["IsActive"] != DBNull.Value && Convert.ToBoolean(dt.Rows[0]["IsActive"]);
+                dbRole = Convert.ToString(dt.Rows[0]["RoleName"]);
+            }
+            if (!isActive || string.IsNullOrEmpty(dbRole))
+            {
+                SignOut();
+                ctx.Response.Redirect("~/Account/Login.aspx", true);
+                return;
+            }
+            if (!string.Equals(CurrentRole, dbRole, StringComparison.OrdinalIgnoreCase))
+            {
+                ctx.Session["Role"] = dbRole;
+            }
+
+            if (allowedRoles != null)
+            {
+                foreach (var role in allowedRoles)
+                    if (string.Equals(role, dbRole, StringComparison.OrdinalIgnoreCase)) return;
+            }
             ctx.Response.Redirect("~/Default.aspx?error=forbidden", true);
         }
 
         public static string HomeForRole(string role)
         {
-            if (role == Roles.Admin) return "~/Admin/Dashboard.aspx";
-            if (role == Roles.Technician) return "~/Tech/Nodes.aspx";
+            if (string.Equals(role, Roles.Admin, StringComparison.OrdinalIgnoreCase))
+                return "~/Admin/Dashboard.aspx";
+            if (string.Equals(role, Roles.Technician, StringComparison.OrdinalIgnoreCase))
+                return "~/Tech/Nodes.aspx";
             return "~/Customer/MyMachines.aspx";
         }
     }
@@ -82,14 +127,27 @@ namespace CloudCampus
         {
             try
             {
+                var ctx = HttpContext.Current;
+                var req = ctx != null ? ctx.Request : null;
+                string safeAction = Truncate(action ?? string.Empty, 100);
+                string safeDetail = detail == null ? null : Truncate(detail, 500);
+                string safeIp = (req != null && req.UserHostAddress != null)
+                    ? Truncate(req.UserHostAddress, 50)
+                    : null;
                 DataAccess.Execute(
                     "INSERT INTO AuditLogs(UserId, Action, Detail, IpAddress) VALUES(@uid,@action,@detail,@ip)",
                     DataAccess.Param("@uid", (object)AuthHelper.CurrentUserId ?? DBNull.Value),
-                    DataAccess.Param("@action", action),
-                    DataAccess.Param("@detail", detail),
-                    DataAccess.Param("@ip", HttpContext.Current.Request.UserHostAddress));
+                    DataAccess.Param("@action", safeAction),
+                    DataAccess.Param("@detail", (object)safeDetail ?? DBNull.Value),
+                    DataAccess.Param("@ip", (object)safeIp ?? DBNull.Value));
             }
             catch { /* log lỗi không được làm sập nghiệp vụ chính */ }
+        }
+
+        private static string Truncate(string value, int maxLength)
+        {
+            if (value == null) return null;
+            return value.Length <= maxLength ? value : value.Substring(0, maxLength);
         }
     }
 }

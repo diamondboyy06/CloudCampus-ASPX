@@ -41,6 +41,9 @@ namespace CloudCampus
             if (!TryParseCoupon(txtCode.Text, txtDiscountPercent.Text, txtMaxUses.Text, txtExpiresAt.Text,
                     out code, out discount, out maxUses, out expiresAt))
             { ShowMsg("Mã giảm giá không hợp lệ: cần mã, giảm 1-100%, MaxUses > 0 và ngày hết hạn hợp lệ.", false); return; }
+            if (expiresAt.Date < DateTime.Today)
+            { ShowMsg("Ngày hết hạn không được nhỏ hơn ngày hôm nay.", false); return; }
+            expiresAt = expiresAt.Date.AddDays(1).AddSeconds(-1);
 
             var exists = Convert.ToInt32(DataAccess.Scalar(
                 "SELECT COUNT(*) FROM Coupons WHERE Code=@code", DataAccess.Param("@code", code)));
@@ -89,6 +92,7 @@ namespace CloudCampus
             if (duplicate > 0)
             { ShowMsg("Mã " + code + " đã tồn tại ở bản ghi khác.", false); e.Cancel = true; return; }
 
+            expiresAt = expiresAt.Date.AddDays(1).AddSeconds(-1);
             var isActive = e.NewValues["IsActive"] != null && Convert.ToBoolean(e.NewValues["IsActive"]);
             DataAccess.Execute(
                 "UPDATE Coupons SET Code=@Code, DiscountPercent=@DiscountPercent, MaxUses=@MaxUses, " +

@@ -23,9 +23,17 @@ namespace CloudCampus
             return int.TryParse(Convert.ToString(value), out result) && result >= 0;
         }
 
-        private static bool TryNonNegativeDecimal(object value, out decimal result)
+        private static bool TryNonNegativeVnd(object value, out decimal result)
         {
-            return decimal.TryParse(Convert.ToString(value), System.Globalization.NumberStyles.Number, System.Globalization.CultureInfo.InvariantCulture, out result) && result >= 0;
+            result = 0m;
+            long vnd;
+            string s = Convert.ToString(value);
+            if (s == null) return false;
+            s = s.Trim();
+            if (!long.TryParse(s, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out vnd))
+                return false;
+            result = vnd;
+            return true;
         }
 
         private static bool TrySalePercent(object value, out int pct)
@@ -46,16 +54,28 @@ namespace CloudCampus
             var category = ddlCategory.SelectedValue;
             var cycle = PlanPricing.NormalizeCycle(ddlBillingCycle.SelectedValue);
             var desc = txtDescription.Text.Trim();
-            if (name.Length == 0 || !IsValidCategory(category) ||
+            if (name.Length == 0 || name.Length > 100 || desc.Length > 500 || !IsValidCategory(category) ||
                 !TryNonNegativeInt(txtCpuCores.Text, out cpu) ||
                 !TryNonNegativeInt(txtRamGb.Text, out ram) ||
                 !TryNonNegativeInt(txtSsdGb.Text, out ssd) ||
                 !TryNonNegativeInt(txtGpuCount.Text, out gpu) ||
-                !TryNonNegativeDecimal(txtPricePerHour.Text, out priceHour) ||
-                !TryNonNegativeDecimal(txtPricePerMonth.Text, out priceMonth) ||
                 !TrySalePercent(txtSalePercent.Text, out salePct))
             {
-                ShowMsg("Dữ liệu gói không hợp lệ: kiểm tra tên, giá không âm và Sale từ 0 đến 90%.", false);
+                ShowMsg("Dữ liệu gói không hợp lệ: tên tối đa 100 ký tự, mô tả tối đa 500 ký tự, cấu hình không âm và Sale từ 0 đến 90%.", false);
+                return;
+            }
+            if (!TryNonNegativeVnd(txtPricePerHour.Text, out priceHour) ||
+                !TryNonNegativeVnd(txtPricePerMonth.Text, out priceMonth))
+            {
+                ShowMsg("Giá phải là số nguyên VND không âm (chỉ nhập chữ số, không dùng dấu chấm/phẩy như 199.000).", false);
+                return;
+            }
+            int dupCount = Convert.ToInt32(DataAccess.Scalar(
+                "SELECT COUNT(*) FROM Plans WHERE Name=@Name",
+                DataAccess.Param("@Name", name)));
+            if (dupCount > 0)
+            {
+                ShowMsg("Tên gói \"" + name + "\" đã tồn tại.", false);
                 return;
             }
 

@@ -34,6 +34,7 @@ namespace CloudCampus
     public static class CartService
     {
         private const string SessionKey = "CC_CART_ITEMS";
+        private const int MaxCartItems = 50;
 
         public static List<CartItem> GetItems()
         {
@@ -55,33 +56,49 @@ namespace CloudCampus
 
         public static void Add(CartItem item)
         {
-            if (item == null) return;
+            if (item == null || item.PlanId <= 0 || item.PricePerMonth < 0) return;
             var list = GetItems();
             var normCoupon = (item.CouponCode ?? "").Trim().ToUpperInvariant();
             var normOs = string.IsNullOrWhiteSpace(item.OsName) ? "Ubuntu 22.04" : item.OsName.Trim();
+            if (normOs.Length > 50) normOs = normOs.Substring(0, 50);
+            var normCycle = PlanPricing.NormalizeCycle(item.BillingCycle);
+            var normMonths = (item.Months < 1 || item.Months > 12) ? 1 : item.Months;
 
             var existing = list.FirstOrDefault(x =>
                 x.PlanId == item.PlanId &&
+                string.Equals(PlanPricing.NormalizeCycle(x.BillingCycle), normCycle, StringComparison.OrdinalIgnoreCase) &&
                 string.Equals((x.CouponCode ?? "").Trim(), normCoupon, StringComparison.OrdinalIgnoreCase) &&
                 string.Equals(x.OsName ?? "", normOs, StringComparison.OrdinalIgnoreCase));
 
             if (existing != null)
             {
-                existing.Months = Math.Min(12, existing.Months + item.Months);
+                existing.Months = (int)Math.Min(12L, (long)existing.Months + normMonths);
                 existing.AddedAt = DateTime.Now;
                 return;
             }
 
-            item.ItemId = Guid.NewGuid().ToString("N");
-            item.CouponCode = normCoupon;
-            item.OsName = normOs;
-            item.AddedAt = DateTime.Now;
-            if (item.Months < 1 || item.Months > 12) item.Months = 1;
-            list.Add(item);
+            if (list.Count >= MaxCartItems) return;
+
+            var clone = new CartItem
+            {
+                ItemId = Guid.NewGuid().ToString("N"),
+                PlanId = item.PlanId,
+                PlanName = item.PlanName,
+                Category = item.Category,
+                BillingCycle = normCycle,
+                SalePercent = PlanPricing.ClampSale(item.SalePercent),
+                Months = normMonths,
+                PricePerMonth = item.PricePerMonth,
+                CouponCode = normCoupon,
+                OsName = normOs,
+                AddedAt = DateTime.Now
+            };
+            list.Add(clone);
         }
 
         public static void Remove(string itemId)
         {
+            if (string.IsNullOrWhiteSpace(itemId)) return;
             var list = GetItems();
             list.RemoveAll(x => x.ItemId == itemId);
         }

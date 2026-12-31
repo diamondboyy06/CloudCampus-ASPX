@@ -14,7 +14,7 @@ namespace CloudCampus
         private void Bind()
         {
             var dt = DataAccess.Query(
-                "SELECT vm.*, p.Name AS PlanName, p.Category, p.CpuCores, p.RamGb, p.SsdGb, p.GpuCount, n.Name AS NodeName " +
+                "SELECT vm.*, p.Name AS PlanName, p.Category, p.BillingCycle, p.CpuCores, p.RamGb, p.SsdGb, p.GpuCount, n.Name AS NodeName " +
                 "FROM VirtualMachines vm JOIN Plans p ON p.PlanId=vm.PlanId " +
                 "JOIN Nodes n ON n.NodeId=vm.NodeId " +
                 "WHERE vm.UserId=@uid ORDER BY vm.VmId DESC",
@@ -24,14 +24,24 @@ namespace CloudCampus
             pnlEmpty.Visible = dt.Rows.Count == 0;
         }
 
+        protected string FormatRenewButtonText(object cycleObj)
+        {
+            return PlanPricing.NormalizeCycle(cycleObj) == "Yearly" ? "Gia hạn 1 năm" : "Gia hạn 1 tháng";
+        }
+
         protected string FormatDaysLeft(object expireAtObj, object statusObj)
         {
             var status = Convert.ToString(statusObj);
             if (status == "Cancelled") return "đã hủy";
             var expireAt = Convert.ToDateTime(expireAtObj);
-            var daysLeft = (expireAt - DateTime.Now).Days;
-            if (daysLeft >= 0) return "còn " + daysLeft + " ngày";
-            return "quá hạn " + (-daysLeft) + " ngày";
+            var now = DateTime.Now;
+            if (expireAt <= now)
+            {
+                var overdueDays = (int)(now - expireAt).TotalDays;
+                return overdueDays == 0 ? "đã quá hạn" : "quá hạn " + overdueDays + " ngày";
+            }
+            var daysLeft = (expireAt - now).Days;
+            return "còn " + daysLeft + " ngày";
         }
 
         protected void rptMachines_ItemCommand(object source, RepeaterCommandEventArgs e)
@@ -55,7 +65,7 @@ namespace CloudCampus
                     RequestToken.Get(ViewState));
                 if (error == null || RequestToken.IsDuplicateMessage(error))
                     RequestToken.Rotate(ViewState);
-                okMsg = "Đã gia hạn thêm 1 tháng.";
+                okMsg = "Đã gia hạn thêm 1 kỳ.";
             }
             else if (e.CommandName == "Cancel")
             {

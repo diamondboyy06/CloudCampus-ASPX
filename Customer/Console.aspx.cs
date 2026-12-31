@@ -41,7 +41,7 @@ namespace CloudCampus
         {
             var rows = DataAccess.Query(
                 "SELECT vm.VmId, vm.OsName, vm.IpAddress, vm.Status, vm.StartAt, vm.ExpireAt, " +
-                "p.Name AS PlanName, p.Category, p.CpuCores, p.RamGb, p.SsdGb, p.GpuCount, " +
+                "p.Name AS PlanName, p.Category, p.BillingCycle, p.SalePercent, p.CpuCores, p.RamGb, p.SsdGb, p.GpuCount, " +
                 "p.PricePerHour, p.PricePerMonth, n.Name AS NodeName, n.Location AS NodeLocation " +
                 "FROM VirtualMachines vm JOIN Plans p ON p.PlanId=vm.PlanId " +
                 "JOIN Nodes n ON n.NodeId=vm.NodeId WHERE vm.VmId=@vm AND vm.UserId=@uid",
@@ -68,8 +68,16 @@ namespace CloudCampus
             lblRam.Text = Convert.ToInt32(r["RamGb"]).ToString();
             lblSsd.Text = Convert.ToInt32(r["SsdGb"]).ToString();
             lblGpu.Text = Convert.ToInt32(r["GpuCount"]).ToString();
-            lblPriceMonth.Text = Convert.ToDecimal(r["PricePerMonth"]).ToString("N0");
+            string cycle = PlanPricing.NormalizeCycle(r["BillingCycle"]);
+            bool isYearly = cycle == "Yearly";
+            int salePct = PlanPricing.ClampSale(r["SalePercent"]);
+            decimal effectivePrice = PlanPricing.EffectivePrice(Convert.ToDecimal(r["PricePerMonth"]), salePct);
+            lblPriceMonth.Text = effectivePrice.ToString("N0");
+            lblPriceUnit.Text = isYearly ? "đ/năm" : "đ/tháng";
             lblPriceHour.Text = Convert.ToDecimal(r["PricePerHour"]).ToString("N0");
+            string unitWord = isYearly ? "năm" : "tháng";
+            foreach (System.Web.UI.WebControls.ListItem item in ddlMonths.Items)
+                item.Text = item.Value + " " + unitWord;
 
             var status = Convert.ToString(r["Status"]);
             var osName = Convert.ToString(r["OsName"]);
@@ -84,9 +92,21 @@ namespace CloudCampus
             lblStartAt.Text = Convert.ToDateTime(r["StartAt"]).ToString("dd/MM/yyyy HH:mm");
             var expireAt = Convert.ToDateTime(r["ExpireAt"]);
             lblExpireAt.Text = expireAt.ToString("dd/MM/yyyy HH:mm");
-            var daysLeft = (expireAt - DateTime.Now).Days;
-            lblDaysLeft.Text = status == "Cancelled" ? "đã hủy" :
-                daysLeft >= 0 ? "còn " + daysLeft + " ngày" : "đã quá hạn " + (-daysLeft) + " ngày";
+            var now = DateTime.Now;
+            if (status == "Cancelled")
+            {
+                lblDaysLeft.Text = "đã hủy";
+            }
+            else if (expireAt <= now)
+            {
+                var overdueDays = (int)(now - expireAt).TotalDays;
+                lblDaysLeft.Text = overdueDays == 0 ? "đã quá hạn" : "đã quá hạn " + overdueDays + " ngày";
+            }
+            else
+            {
+                var daysLeft = (expireAt - now).Days;
+                lblDaysLeft.Text = "còn " + daysLeft + " ngày";
+            }
 
             // Máy đã hủy: khóa toàn bộ thao tác (service ở server cũng chặn sẵn).
             var cancelled = status == "Cancelled";
@@ -191,12 +211,12 @@ namespace CloudCampus
             int months;
             if (!int.TryParse(ddlMonths.SelectedValue, out months) ||
                 (months != 1 && months != 3 && months != 6 && months != 12))
-            { ShowMsg("Số tháng gia hạn không hợp lệ.", false); return; }
+            { ShowMsg("Số kỳ gia hạn không hợp lệ.", false); return; }
             var error = ProvisioningService.RenewMachine(AuthHelper.CurrentUserId.Value, VmId, months,
                 RequestToken.Get(ViewState));
             if (error == null || RequestToken.IsDuplicateMessage(error))
                 RequestToken.Rotate(ViewState);
-            ShowMsg(error ?? "Đã gia hạn " + months + " tháng.", error == null);
+            ShowMsg(error ?? "Đã gia hạn " + months + " kỳ.", error == null);
             Bind();
         }
     }

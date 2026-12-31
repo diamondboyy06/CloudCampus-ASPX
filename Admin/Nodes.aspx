@@ -77,7 +77,8 @@
 <asp:TemplateField HeaderText="Thao tác"><ItemTemplate>
     <asp:Button runat="server" Text='<%# Convert.ToBoolean(Eval("IsActive")) ? "Tạm ngừng" : "Kích hoạt" %>'
         CssClass='<%# Convert.ToBoolean(Eval("IsActive")) ? "btn ghost btn-sm" : "btn secondary btn-sm" %>'
-        CommandName="Delete" />
+        CommandName="Delete"
+        OnClientClick='<%# Convert.ToBoolean(Eval("IsActive")) ? "return confirm(\"Xác nhận tạm ngừng node này?\");" : "return confirm(\"Xác nhận kích hoạt lại node này?\");" %>' />
 </ItemTemplate></asp:TemplateField>
 </Columns></asp:GridView></div>
 </asp:Content>

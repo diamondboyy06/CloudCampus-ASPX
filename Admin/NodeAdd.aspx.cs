@@ -27,17 +27,25 @@ namespace CloudCampus
         {
             int cpu, ram, ssd, gpu;
             var name = txtName.Text.Trim();
-            if (name.Length == 0 ||
+            var location = txtLocation.Text.Trim();
+            if (name.Length == 0 || name.Length > 100 || location.Length > 100 ||
                 !TryNonNegativeInt(txtCpuTotal.Text, out cpu) ||
                 !TryNonNegativeInt(txtRamTotalGb.Text, out ram) ||
                 !TryNonNegativeInt(txtSsdTotalGb.Text, out ssd) ||
                 !TryNonNegativeInt(txtGpuTotal.Text, out gpu))
             {
-                ShowMsg("Dữ liệu node không hợp lệ: cần tên và các tổng tài nguyên không âm.", false);
+                ShowMsg("Dữ liệu node không hợp lệ: tên/vị trí tối đa 100 ký tự và các tổng tài nguyên không âm.", false);
+                return;
+            }
+            int dupCount = Convert.ToInt32(DataAccess.Scalar(
+                "SELECT COUNT(*) FROM Nodes WHERE Name=@Name",
+                DataAccess.Param("@Name", name)));
+            if (dupCount > 0)
+            {
+                ShowMsg("Tên node \"" + name + "\" đã tồn tại.", false);
                 return;
             }
 
-            var location = txtLocation.Text.Trim();
             DataAccess.Execute(
                 "INSERT INTO Nodes(Name,Location,CpuTotal,RamTotalGb,SsdTotalGb,GpuTotal) " +
                 "VALUES(@Name,@Location,@CpuTotal,@RamTotalGb,@SsdTotalGb,@GpuTotal)",

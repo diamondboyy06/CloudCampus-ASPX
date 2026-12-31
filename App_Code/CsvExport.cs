@@ -1,6 +1,7 @@
 using System;
 using System.Data;
 using System.Globalization;
+using System.IO;
 using System.Text;
 using System.Web;
 
@@ -14,6 +15,7 @@ namespace CloudCampus
     {
         public static string BuildCsv(DataTable table)
         {
+            if (table == null) return string.Empty;
             var sb = new StringBuilder();
 
             for (int i = 0; i < table.Columns.Count; i++)
@@ -43,17 +45,25 @@ namespace CloudCampus
         /// </summary>
         public static void Download(string fileName, string csv)
         {
-            var response = HttpContext.Current.Response;
+            var ctx = HttpContext.Current;
+            if (ctx == null) return;
+            string safeName = string.IsNullOrWhiteSpace(fileName)
+                ? "export.csv"
+                : Path.GetFileName(fileName).Replace("\"", "").Replace("\r", "").Replace("\n", "");
+            if (string.IsNullOrWhiteSpace(safeName)) safeName = "export.csv";
+
+            var response = ctx.Response;
             response.Clear();
             response.ClearHeaders();
             response.BufferOutput = true;
             response.ContentType = "text/csv; charset=utf-8";
             response.ContentEncoding = Encoding.UTF8;
+            response.AddHeader("X-Content-Type-Options", "nosniff");
             response.AddHeader("Content-Disposition",
-                "attachment; filename=\"" + fileName + "\"");
+                "attachment; filename=\"" + safeName + "\"");
             // BOM UTF-8 để Excel nhận diện đúng tiếng Việt.
             response.BinaryWrite(Encoding.UTF8.GetPreamble());
-            response.Write(csv);
+            response.Write(csv ?? string.Empty);
             response.Flush();
             response.End();
         }
@@ -87,11 +97,19 @@ namespace CloudCampus
             return EscapeCsv(Convert.ToString(value, CultureInfo.InvariantCulture), false);
         }
 
+        private static bool IsFormulaTrigger(char c)
+        {
+            return c == '=' || c == '+' || c == '-' || c == '@'
+                || c == '\t' || c == '\r' || c == '\n' || c == '|'
+                || c == '＝' || c == '＋' || c == '－' || c == '＠';
+        }
+
         /// <summary>
         /// Chống CSV injection + quote chuẩn CSV.
-        /// Ô chữ bắt đầu (sau khi bỏ khoảng trắng đầu) bằng = + - @ được tiền tố
-        /// dấu nháy đơn để Excel/Sheets hiểu là chữ, không chạy công thức.
-        /// Ô chứa dấu phẩy, dấu ngoặc kép hoặc xuống dòng được bọc ngoặc kép,
+        /// Ô chữ bắt đầu (hoặc sau khoảng trắng đầu) bằng = + - @ \t \r \n |
+        /// hoặc dạng toàn chiều rộng ＝＋－＠ được tiền tố dấu nháy đơn mà vẫn
+        /// giữ nguyên khoảng trắng gốc để Excel/Sheets hiểu là chữ.
+        /// Ô chứa dấu phẩy, dấu ngoặc kép, tab hoặc xuống dòng được bọc ngoặc kép,
         /// ngoặc kép bên trong nhân đôi.
         /// </summary>
         private static string EscapeCsv(string value, bool isText)
@@ -100,16 +118,15 @@ namespace CloudCampus
 
             if (isText)
             {
+                char first = value[0];
                 string trimmed = value.TrimStart(' ', '\t', '\r', '\n');
-                if (trimmed.Length > 0 &&
-                    (trimmed[0] == '=' || trimmed[0] == '+' ||
-                     trimmed[0] == '-' || trimmed[0] == '@'))
+                if (IsFormulaTrigger(first) || (trimmed.Length > 0 && IsFormulaTrigger(trimmed[0])))
                 {
-                    value = "'" + trimmed;
+                    value = "'" + value;
                 }
             }
 
-            bool needsQuote = value.IndexOfAny(new[] { ',', '"', '\r', '\n' }) >= 0
+            bool needsQuote = value.IndexOfAny(new[] { ',', '"', '\r', '\n', '\t' }) >= 0
                               || value != value.Trim();
             if (!needsQuote) return value;
             return "\"" + value.Replace("\"", "\"\"") + "\"";

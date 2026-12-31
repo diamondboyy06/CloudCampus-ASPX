@@ -135,9 +135,19 @@ namespace CloudCampus
         protected void btnSearch_Click(object sender, EventArgs e) { Bind(txtSearch.Text.Trim()); }
         protected void rptPlans_ItemCommand(object source, RepeaterCommandEventArgs e)
         {
+            if (e.CommandName != "AddToCart" && e.CommandName != "Rent") return;
             int planId = Convert.ToInt32(e.CommandArgument);
-            int months; int.TryParse(((TextBox)e.Item.FindControl("txtMonths")).Text, out months);
-            if (months < 1 || months > 12) months = 1;
+            string monthsRaw = ((TextBox)e.Item.FindControl("txtMonths")).Text.Trim();
+            int months;
+            if (!int.TryParse(monthsRaw, System.Globalization.NumberStyles.None,
+                    System.Globalization.CultureInfo.InvariantCulture, out months)
+                || months < 1 || months > 12)
+            {
+                lblMsg.Visible = true;
+                lblMsg.CssClass = "msg-error";
+                lblMsg.Text = "Số lượng kỳ (tháng/năm) phải là số nguyên từ 1 đến 12.";
+                return;
+            }
             var coupon = ((TextBox)e.Item.FindControl("txtCoupon")).Text;
 
             if (e.CommandName == "AddToCart")

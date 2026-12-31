@@ -13,4 +13,5 @@ Dockerfile
 Uploads/*
 !Uploads/.gitkeep
 Database
+Scripts/*.ps1
 .env.example
